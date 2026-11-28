@@ -116,13 +116,16 @@ if [[ "$FRONTEND" == "static" ]]; then
     exit 1
   fi
   rebuild=0
-  for app in hts dashboard id work; do
+  work_apps=(hts dashboard id)
+  [[ "${INAZINA_WORK:-off}" == "on" ]] && work_apps+=(work)
+  for app in $work_apps; do
     built="$ROOT/apps/$app/dist/index.html"
     if [[ ! -f "$built" ]] || [[ -n "$(find "$ROOT/apps/$app/src" "$ROOT/apps/$app/index.html" "$ROOT/apps/shared" -newer "$built" -print -quit 2>/dev/null)" ]]; then rebuild=1; fi
   done
   if (( rebuild )); then
-    print "화면을 빌드합니다(hts, dashboard, id, work)."
-    npm run build --workspace @inazina/hts --workspace @inazina/dashboard --workspace @inazina/id --workspace @inazina/work >/dev/null 2>&1 || {
+    print "화면을 빌드합니다($work_apps)."
+    build_args=(); for app in $work_apps; do build_args+=(--workspace "@inazina/$app"); done
+    npm run build $build_args >/dev/null 2>&1 || {
       print -u2 "화면 빌드에 실패했습니다. 원인을 확인하세요: npm run build --workspace @inazina/hts (dashboard, id 도 같은 방식)"
       exit 1
     }
@@ -143,8 +146,11 @@ export INAZINA_FRONTEND="$FRONTEND"
 # A document saved in the console (or swapped in on its effective date) is committed and pushed by tools/publish_documents.py, so the public site follows.
 export INAZINA_PUBLISH_DOCUMENTS="${INAZINA_PUBLISH_DOCUMENTS:-1}"
 start api npm run start --workspace @inazina/api
-# The work platform (work.<domain>): its own MySQL (tools/work_mysql.sh init once), then its API (creates/updates the tables) and screen.
-if [[ -d "$ROOT/database/work-mysql/data" && -n "${WORK_DB_PASSWORD:-}" ]]; then
+# The work platform (work.<domain>) is OFF by default (under development). INAZINA_WORK=on starts its own MySQL (tools/work_mysql.sh init once),
+# then its API (creates/updates the tables) and screen.
+if [[ "${INAZINA_WORK:-off}" != "on" ]]; then
+  :
+elif [[ -d "$ROOT/database/work-mysql/data" && -n "${WORK_DB_PASSWORD:-}" ]]; then
   # Only a MySQL this run starts is stopped on exit; one that was already running (started by hand) is left alone.
   if "$ROOT/tools/work_mysql.sh" status >/dev/null 2>&1; then
     print "work MySQL이 이미 실행 중이라 그대로 두고, 종료할 때도 끄지 않습니다."
