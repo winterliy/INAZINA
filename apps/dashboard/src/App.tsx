@@ -8,7 +8,6 @@ import type { Audit, Event, Flow, Instrument, Overview } from "./appTypes";
 import { CommandsTab } from "./CommandsTab";
 import { EventsSection, useEventForm } from "./EventsSection";
 import { JumpDialog, type JumpTarget } from "./JumpDialog";
-import { Footer } from "./Footer";
 import { SiteFooter } from "./SiteFooter";
 import { HomePage } from "./HomePage";
 import * as Lazy from "./lazyPages";
@@ -179,8 +178,7 @@ export default function App() {
           {page === "controls" && <Lazy.ControlsPage ctx={ctx} />}
           {page === "account" && <Lazy.AccountPage ctx={ctx} user={user} onLogout={logout} />}
         </Suspense>
-        <Footer connected={connection === "ok"} />
-        <SiteFooter />
+        <SiteFooter console={{ connected: connection === "ok", labels, onPage }} />
       </main>
     </div>
     {jumpOpen && <JumpDialog targets={jumpTargets} onClose={() => setJumpOpen(false)} />}

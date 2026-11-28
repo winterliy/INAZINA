@@ -33,3 +33,12 @@ test("the app links use the addresses passed in, so they follow the console's ho
   assert.ok(hrefs.includes("http://example:4311/"));
   assert.ok(hrefs.includes("http://example:4311/board"));
 });
+
+test("terms and policies are one column, and no footer text speaks of a 'virtual economy'", () => {
+  const columns = footerColumns("http://naru/", "http://naru/board");
+  assert.deepEqual(columns.map((column) => column.title), ["서비스", "지원", "약관 · 정책"]);
+  const policy = columns.find((column) => column.title === "약관 · 정책")!;
+  assert.deepEqual(policy.links.map((link) => link.label), ["이용약관", "개인정보 처리방침", "서비스 운영규칙", "서비스 내부규칙"]);
+  const text = JSON.stringify([columns, footerBar()]);
+  assert.ok(!/가상 ?경제|경제/.test(text));
+});
