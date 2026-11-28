@@ -256,9 +256,8 @@ input.mono, select.mono { font-size: 13px; }
 
 /* site footer: ONE rule above it; one row of columns (the console's tabs, then services, support, terms and policies); the wordmark and the server states on the bottom row */
 .site-foot { margin-top: 40px; padding: 40px 0 28px; border-top: 1px solid var(--line); }
-/* the last block before the footer ends without its own line, so only the footer's line shows */
-.content > :has(+ .site-foot) { border-bottom: 0; }
-.content > :has(+ .site-foot) > .sec:last-child { border-bottom: 0; }
+/* SiteFooter marks the last block's own bottom line (any depth) so only the footer's line shows */
+[data-foot-edge] { border-bottom: 0 !important; }
 .site-foot-cols { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 28px 24px; }
 .site-foot-cols h2 { margin: 0 0 10px; color: var(--ink2); font: 400 12px/1.2 var(--font-mono); }
 .site-foot-cols a { display: flex; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 13px; text-decoration: none; }
