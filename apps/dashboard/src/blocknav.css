@@ -18,12 +18,15 @@
    Same look as the rest of the console: flat, hairlines, square corners, mono numbers. */
 .blk-toc, .blk-scroll { display: none; }
 @media (min-width: 900px) { .blk-toc, .blk-scroll { display: block; } }
-/* anchored to the right edge in every state, so hovering only widens it to the left (it never jumps) */
-.blk-toc { position: fixed; top: 96px; right: 36px; z-index: 15; box-sizing: border-box; width: clamp(44px, calc(50vw - 624px), 240px); max-height: calc(100vh - 128px); overflow-y: auto; scrollbar-width: none; padding: 6px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--canvas); }
+/* The window is attached to the right edge of the body text (16px gap), at any screen width. Hovering widens it to the LEFT only,
+   so the part under the pointer never moves. Keyboard focus counts (:focus-visible); a mouse click that leaves focus behind does not. */
+.blk-toc { --blk-w: clamp(44px, calc(50vw - 624px), 340px); position: fixed; top: 96px; left: calc(50% + 588px); z-index: 15; box-sizing: border-box; width: var(--blk-w); max-height: calc(100vh - 128px); overflow-y: auto; scrollbar-width: none; padding: 6px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--canvas); }
 .blk-toc::-webkit-scrollbar { display: none; }
-.blk-toc:hover, .blk-toc:focus-within { width: 340px; z-index: 40; }
-.blk-scroll:hover ~ .blk-toc, .blk-scroll:focus-within ~ .blk-toc { opacity: 0; pointer-events: none; } /* the edge shows the titles now: never both on top of each other */
-.blk-toc { transition: opacity .12s; }
+.blk-toc:hover, .blk-toc:has(:focus-visible) { width: 340px; margin-left: calc(var(--blk-w) - 340px); z-index: 40; }
+@media (max-width: 1299px) { /* no room beside the text: a narrow window at the right edge, widening to the left */
+  .blk-toc { left: auto; right: 28px; }
+  .blk-toc:hover, .blk-toc:has(:focus-visible) { margin-left: 0; }
+}
 .stage .blk-toc .blk-row { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 6px; align-items: baseline; width: 100%; min-height: 0; padding: 7px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--ink); font-size: 13px; line-height: 1.3; text-align: left; }
 .stage .blk-toc .blk-row:last-child { border-bottom: 0; }
 .blk-row > b { color: var(--ink2); font: 400 12px var(--font-mono); font-variant-numeric: tabular-nums; }
@@ -33,19 +36,19 @@
 @media (max-width: 1599px) { /* no room beside the text: numbers only, the titles open on hover */
   .blk-toc .blk-row { grid-template-columns: minmax(0, 1fr); }
   .blk-toc .blk-row > span { display: none; }
-  .blk-toc:hover .blk-row, .blk-toc:focus-within .blk-row { grid-template-columns: 26px minmax(0, 1fr); }
-  .blk-toc:hover .blk-row > span, .blk-toc:focus-within .blk-row > span { display: block; }
+  .blk-toc:hover .blk-row, .blk-toc:has(:focus-visible) .blk-row { grid-template-columns: 26px minmax(0, 1fr); }
+  .blk-toc:hover .blk-row > span, .blk-toc:has(:focus-visible) .blk-row > span { display: block; }
 }
 
 /* along the scroll edge: one mark per block at its place in the page, so a long block leaves a long gap; the mouse over the strip shows the titles */
 .blk-scroll { position: fixed; top: 0; right: 0; bottom: 0; width: 24px; z-index: 16; }
-.blk-scroll:hover, .blk-scroll:focus-within { width: min(380px, 45vw); }
+.blk-scroll:hover, .blk-scroll:has(:focus-visible) { width: min(380px, 45vw); }
 .blk-mark { position: absolute; right: 4px; display: flex; align-items: center; gap: 8px; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--ink); transform: translateY(-50%); }
 .blk-mark > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ink2); opacity: .25; transition: opacity .15s, background-color .15s; } /* faint until the mouse is over the scroll edge */
 .blk-mark[aria-current="true"] > i { width: 8px; height: 8px; background: var(--accent); opacity: .5; }
 .blk-label { display: none; max-width: 330px; padding: 3px 9px; overflow: hidden; border: 1px solid var(--line); border-radius: 4px; background: var(--canvas); transition: background-color .12s; font-size: 13px; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
-.blk-scroll:hover .blk-label, .blk-scroll:focus-within .blk-label { display: block; }
-.blk-scroll:hover .blk-mark > i, .blk-scroll:focus-within .blk-mark > i { opacity: 1; }
+.blk-scroll:hover .blk-label, .blk-scroll:has(:focus-visible) .blk-label { display: block; }
+.blk-scroll:hover .blk-mark > i, .blk-scroll:has(:focus-visible) .blk-mark > i { opacity: 1; }
 .blk-mark:hover .blk-label, .blk-mark[aria-current="true"] .blk-label { background: var(--chip); }
 .blk-mark[aria-current="true"] .blk-label { font-weight: 500; }
 @media print { .blk-toc, .blk-scroll, .blk-toggle { display: none !important; } }

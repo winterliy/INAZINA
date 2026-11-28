@@ -147,6 +147,7 @@ export function BlockNav({ side = true }: { side?: boolean }) {
   }, [items]);
 
   const go = (n: number) => {
+    (document.activeElement as HTMLElement | null)?.blur?.(); // the clicked button must not keep the list open once the pointer has left
     const block = document.querySelector<HTMLElement>(`[data-blk="${n}"]`);
     if (!block) return;
     if (block.dataset.foldKey && folded.current.delete(block.dataset.foldKey)) { save(folded.current); apply(block, false); }
