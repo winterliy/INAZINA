@@ -19,6 +19,6 @@ export function UserShell({ user, ctx, notice, onLogout }: { user: ApiUser; ctx:
       <Suspense fallback={<p className="loading">계정 화면을 불러오는 중…</p>}><AccountPage ctx={ctx} user={user} onLogout={onLogout} /></Suspense>
       <SiteFooter />
     </main>
-    <BlockNav />
+    <BlockNav side={false} />
   </div>;
 }

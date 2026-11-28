@@ -29,7 +29,8 @@ const keyOf = (title: string, seen: Map<string, number>) => {
   return `${page}|${title}|${count}`;
 };
 
-export function BlockNav() {
+/** `side` false (the account tab): no list or numbers at the edges, the fold buttons stay. */
+export function BlockNav({ side = true }: { side?: boolean }) {
   const [items, setItems] = useState<Item[]>([]);
   const [active, setActive] = useState(1);
   const [allFolded, setAllFolded] = useState(false);
@@ -132,7 +133,7 @@ export function BlockNav() {
     later();
   };
 
-  if (items.length < 2) return null;
+  if (!side || items.length < 2) return null;
   return <>
     <nav className="blk-left" aria-label="이 탭의 블록 목록">
       <button type="button" className="blk-all" onClick={foldAll}>{allFolded ? "모두 펴기 >" : "모두 접기 ^"}</button>

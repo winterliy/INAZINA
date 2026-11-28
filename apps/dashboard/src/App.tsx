@@ -182,7 +182,7 @@ export default function App() {
         <SiteFooter console={{ connected: connection === "ok", labels, onPage }} />
       </main>
     </div>
-    <BlockNav />
+    <BlockNav side={page !== "account"} />
     {jumpOpen && <JumpDialog targets={jumpTargets} onClose={() => setJumpOpen(false)} />}
   </Stage>;
 }
