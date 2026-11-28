@@ -14,11 +14,12 @@ type Item = { n: number; title: string };
 const STORE = "inazina.foldedBlocks";
 const BLOCKS = ".glass.card, .sec, .tile:has(> .tile-label):not(:has(.tile-value))";
 
-/** Where each mark sits along the scroll edge: its place in the page, pushed apart so the labels never overlap and kept on screen. */
-function spread(marks: number[], height: number, gap = 30, pad = 16): number[] {
-  const ys = marks.map((mark) => Math.min(Math.max(mark * height, pad), height - pad));
+/** Where each mark sits along the scroll edge: its place in the page (a long block leaves a long gap), starting below the top bar, pushed apart so the labels never overlap and kept on screen. */
+function spread(marks: number[], height: number, gap = 30, top = 86, bottom = 16): number[] {
+  const span = Math.max(height - top - bottom, gap);
+  const ys = marks.map((mark) => top + Math.min(Math.max(mark, 0), 1) * span);
   for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + gap);
-  const over = (ys.at(-1) ?? 0) - (height - pad);
+  const over = (ys.at(-1) ?? 0) - (height - bottom);
   if (over > 0) { ys[ys.length - 1] -= over; for (let i = ys.length - 2; i >= 0; i--) ys[i] = Math.min(ys[i], ys[i + 1] - gap); }
   return ys;
 }
@@ -146,7 +147,7 @@ export function BlockNav({ side = true }: { side?: boolean }) {
   if (!side || items.length < 2) return null;
   return <>
     <nav className="blk-toc" aria-label="이 탭의 목차">
-      {items.map((item) => <button key={item.n} type="button" className="blk-row" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)} title={item.title}>
+      {items.map((item) => <button key={item.n} type="button" className="blk-row" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)}>
         <b>{item.n}</b><span>{item.title}</span></button>)}
     </nav>
     <div className="blk-scroll" aria-label="스크롤 위치별 블록">
