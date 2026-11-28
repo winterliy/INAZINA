@@ -3,8 +3,8 @@ import "./blocknav.css";
 
 /**
  * Every tab is a long run of blocks (cards, sections, wizards). This does three things for any tab, without each page knowing:
- *  - a small window "1  title" at the top left that follows the scroll (click a row: scroll there),
- *  - marks along the scroll edge at each block's place in the page; the mouse over them shows the titles (click: scroll there),
+ *  - a small window "1  title" at the right of the content that follows the scroll (click a row: scroll there),
+ *  - marks along the scroll edge at each block's place in the page (so a long block leaves a long gap); the mouse over them shows the titles,
  *  - a ^ / > button on each block that folds it down to its title (the choice is kept per tab and title).
  * Blocks are found in the page's DOM (cards with a title, `.sec` sections, wizard tiles with a label), outermost only, so it follows
  * whatever a tab renders, including content that arrives late.
@@ -13,6 +13,15 @@ type Item = { n: number; title: string };
 
 const STORE = "inazina.foldedBlocks";
 const BLOCKS = ".glass.card, .sec, .tile:has(> .tile-label):not(:has(.tile-value))";
+
+/** Where each mark sits along the scroll edge: its place in the page, pushed apart so the labels never overlap and kept on screen. */
+function spread(marks: number[], height: number, gap = 30, pad = 16): number[] {
+  const ys = marks.map((mark) => Math.min(Math.max(mark * height, pad), height - pad));
+  for (let i = 1; i < ys.length; i++) ys[i] = Math.max(ys[i], ys[i - 1] + gap);
+  const over = (ys.at(-1) ?? 0) - (height - pad);
+  if (over > 0) { ys[ys.length - 1] -= over; for (let i = ys.length - 2; i >= 0; i--) ys[i] = Math.min(ys[i], ys[i + 1] - gap); }
+  return ys;
+}
 
 const load = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(STORE) ?? "[]")); } catch { return new Set(); } };
 const save = (folded: Set<string>) => { try { localStorage.setItem(STORE, JSON.stringify([...folded].slice(-400))); } catch { /* private mode */ } };
@@ -34,6 +43,7 @@ export function BlockNav({ side = true }: { side?: boolean }) {
   const [items, setItems] = useState<Item[]>([]);
   const [active, setActive] = useState(1);
   const [marks, setMarks] = useState<number[]>([]);
+  const [height, setHeight] = useState(() => window.innerHeight);
   const folded = useRef<Set<string>>(load());
   const frame = useRef(0);
 
@@ -91,7 +101,8 @@ export function BlockNav({ side = true }: { side?: boolean }) {
     const watcher = new MutationObserver(later);
     watcher.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     window.addEventListener("hashchange", later);
-    window.addEventListener("resize", later);
+    const resized = () => { setHeight(window.innerHeight); later(); };
+    window.addEventListener("resize", resized);
     const click = (event: MouseEvent) => {
       const button = (event.target as Element).closest?.(".blk-toggle");
       const block = button?.closest<HTMLElement>("[data-blk]");
@@ -106,7 +117,7 @@ export function BlockNav({ side = true }: { side?: boolean }) {
     document.addEventListener("click", click);
     later();
     return () => {
-      watcher.disconnect(); window.removeEventListener("hashchange", later); window.removeEventListener("resize", later); document.removeEventListener("click", click);
+      watcher.disconnect(); window.removeEventListener("hashchange", later); window.removeEventListener("resize", resized); document.removeEventListener("click", click);
       // reset it too: React's StrictMode runs this effect twice, and a cancelled frame left in `frame` would stop every later scan
       if (frame.current) { cancelAnimationFrame(frame.current); frame.current = 0; }
     };
@@ -139,11 +150,9 @@ export function BlockNav({ side = true }: { side?: boolean }) {
         <b>{item.n}</b><span>{item.title}</span></button>)}
     </nav>
     <div className="blk-scroll" aria-label="스크롤 위치별 블록">
-      {items.map((item, index) => <button key={item.n} type="button" className="blk-tick" style={{ top: `${(marks[index] ?? 0) * 100}%` }} aria-current={active === item.n ? "true" : undefined}
-        onClick={() => go(item.n)} aria-label={`${item.n}. ${item.title}`} />)}
-      <div className="blk-pills">
-        {items.map((item) => <button key={item.n} type="button" className="blk-pill" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)}><span>{item.n}. {item.title}</span><i aria-hidden="true" /></button>)}
-      </div>
+      {spread(marks, height).map((y, index) => items[index] && <button key={items[index].n} type="button" className="blk-mark" style={{ top: `${y}px` }} aria-current={active === items[index].n ? "true" : undefined}
+        onClick={() => go(items[index].n)} aria-label={`${items[index].n}. ${items[index].title}`}>
+        <span className="blk-label">{items[index].n}. {items[index].title}</span><i aria-hidden="true" /></button>)}
     </div>
   </>;
 }
