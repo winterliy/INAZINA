@@ -1,6 +1,7 @@
 import { Suspense, type ReactNode } from "react";
 import { appUrl, type ApiUser } from "../../shared/api";
 import { Logo } from "../../shared/Logo";
+import { BlockNav } from "./BlockNav";
 import { SiteFooter } from "./SiteFooter";
 import type { Ctx } from "./common";
 import { AccountPage } from "./lazyPages";
@@ -18,5 +19,6 @@ export function UserShell({ user, ctx, notice, onLogout }: { user: ApiUser; ctx:
       <Suspense fallback={<p className="loading">계정 화면을 불러오는 중…</p>}><AccountPage ctx={ctx} user={user} onLogout={onLogout} /></Suspense>
       <SiteFooter />
     </main>
+    <BlockNav />
   </div>;
 }

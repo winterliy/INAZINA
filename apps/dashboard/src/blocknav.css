@@ -1,0 +1,43 @@
+/* block list (left), numbers (right) and the ^ / > fold button of every block; see BlockNav.tsx */
+[data-blk] { position: relative; scroll-margin-top: 84px; }
+[data-blk] > .card-head, [data-blk] > .lab { position: relative; padding-right: 30px; }
+.stage .blk-toggle { position: absolute; top: 0; right: 0; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink2); display: grid; place-items: center; }
+.stage .blk-toggle::before { content: ""; width: 7px; height: 7px; border-top: 1.6px solid currentColor; border-right: 1.6px solid currentColor; transform: translateY(1px) rotate(-45deg); } /* ^ open */
+.stage .blk-toggle[aria-expanded="false"]::before { transform: translateX(-1px) rotate(45deg); } /* > folded */
+.stage .blk-toggle:hover { color: var(--ink); background: var(--chip); }
+.tile[data-blk] > .blk-toggle { top: 12px; right: 12px; }
+.tile-dark[data-blk] > .blk-toggle { color: #cfcfca; }
+
+/* folded: only the title (and its label column) stays */
+.blk-folded > .card-body, .blk-folded > .sec-body { display: none !important; }
+.blk-folded > .card-head .cap, .blk-folded > .card-head .actions { display: none; }
+.blk-folded.sec, .blk-folded.glass.card { padding-top: 16px !important; padding-bottom: 16px !important; }
+.blk-folded.tile > :not(.tile-label):not(.blk-toggle) { display: none !important; }
+
+/* rails: inside the page's side padding, shown from 900px wide */
+.blk-left, .blk-right { position: fixed; top: 50%; transform: translateY(-50%); z-index: 15; display: none; flex-direction: column; gap: 6px; max-height: 78vh; overflow-y: auto; scrollbar-width: none; }
+.blk-left::-webkit-scrollbar, .blk-right::-webkit-scrollbar { display: none; }
+@media (min-width: 900px) { .blk-left, .blk-right { display: flex; } }
+.blk-right { right: max(6px, calc((100vw - 1240px) / 2 + 6px)); align-items: center; }
+/* left: in the blank space left of the text (from 1400px wide); narrower than that only a dot per block, the titles open on hover */
+.blk-left { left: 6px; width: min(220px, calc(50vw - 592px)); align-items: flex-end; transition: width .18s; }
+.blk-left:hover, .blk-left:focus-within { width: 320px; z-index: 40; }
+@media (max-width: 1399px) {
+  .blk-left { width: 28px; }
+  .blk-left .blk-pill > span, .blk-left .blk-all { display: none; }
+  .blk-left .blk-pill { padding: 6px; }
+  .blk-left:hover, .blk-left:focus-within { width: 320px; }
+  .blk-left:hover .blk-pill > span, .blk-left:focus-within .blk-pill > span, .blk-left:hover .blk-all, .blk-left:focus-within .blk-all { display: block; }
+}
+.blk-pill, .blk-all { display: flex; align-items: center; justify-content: flex-end; gap: 8px; max-width: 100%; min-height: 0; padding: 4px 8px 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--pearl); color: var(--ink); font-size: 12.5px; line-height: 1.35; box-shadow: 0 1px 4px rgba(0, 0, 0, .1); }
+.blk-pill > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.blk-pill > i { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--ink2); opacity: .6; }
+.blk-pill[aria-current="true"] { font-weight: 600; }
+.blk-pill[aria-current="true"] > i { background: var(--accent); opacity: 1; }
+.blk-all { background: transparent; border-color: transparent; box-shadow: none; color: var(--ink2); font-size: 11.5px; }
+.blk-all:hover, .blk-pill:hover { color: var(--accent); }
+.blk-num { width: 24px; height: 24px; min-height: 0; padding: 0; border: 1px solid var(--line); border-radius: 50%; background: var(--pearl); color: var(--ink2); font: 400 11px var(--font-mono); display: grid; place-items: center; }
+.blk-num[aria-current="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.blk-num:hover { color: var(--accent); }
+.blk-num[aria-current="true"]:hover { color: var(--accent-ink); }
+@media print { .blk-left, .blk-right, .blk-toggle { display: none !important; } }

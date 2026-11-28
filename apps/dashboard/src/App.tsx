@@ -8,6 +8,7 @@ import type { Audit, Event, Flow, Instrument, Overview } from "./appTypes";
 import { CommandsTab } from "./CommandsTab";
 import { EventsSection, useEventForm } from "./EventsSection";
 import { JumpDialog, type JumpTarget } from "./JumpDialog";
+import { BlockNav } from "./BlockNav";
 import { SiteFooter } from "./SiteFooter";
 import { HomePage } from "./HomePage";
 import * as Lazy from "./lazyPages";
@@ -181,6 +182,7 @@ export default function App() {
         <SiteFooter console={{ connected: connection === "ok", labels, onPage }} />
       </main>
     </div>
+    <BlockNav />
     {jumpOpen && <JumpDialog targets={jumpTargets} onClose={() => setJumpOpen(false)} />}
   </Stage>;
 }
