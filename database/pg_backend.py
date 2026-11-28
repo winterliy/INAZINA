@@ -111,7 +111,7 @@ class Row(tuple):
 # --------------------------------------------------------------------------- SQL translation
 
 def _pragma(sql):
-    match = re.fullmatch(r"\s*PRAGMA\s+(?:main\.)?(\w+)\s*(?:\(\s*['\"]?([\w.]+)['\"]?\s*\)|=\s*(.+?))?\s*;?\s*",
+    match = re.fullmatch(r"\s*PRAGMA\s+(?:[A-Za-z_]\w*\.)?(\w+)\s*(?:\(\s*['\"]?([\w.]+)['\"]?\s*\)|=\s*(.+?))?\s*;?\s*",
                          sql, re.I | re.S)
     if not match:
         return None
