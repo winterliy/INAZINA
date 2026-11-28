@@ -3,8 +3,8 @@ import "./blocknav.css";
 
 /**
  * Every tab is a long run of blocks (cards, sections, wizards). This does three things for any tab, without each page knowing:
- *  - a list of the block titles at the left edge (click: scroll there),
- *  - numbers 1, 2, 3 ... at the right edge (click: scroll there),
+ *  - a small window "1  title" at the top left that follows the scroll (click a row: scroll there),
+ *  - marks along the scroll edge at each block's place in the page; the mouse over them shows the titles (click: scroll there),
  *  - a ^ / > button on each block that folds it down to its title (the choice is kept per tab and title).
  * Blocks are found in the page's DOM (cards with a title, `.sec` sections, wizard tiles with a label), outermost only, so it follows
  * whatever a tab renders, including content that arrives late.
@@ -33,7 +33,7 @@ const keyOf = (title: string, seen: Map<string, number>) => {
 export function BlockNav({ side = true }: { side?: boolean }) {
   const [items, setItems] = useState<Item[]>([]);
   const [active, setActive] = useState(1);
-  const [allFolded, setAllFolded] = useState(false);
+  const [marks, setMarks] = useState<number[]>([]);
   const folded = useRef<Set<string>>(load());
   const frame = useRef(0);
 
@@ -53,12 +53,14 @@ export function BlockNav({ side = true }: { side?: boolean }) {
     const seen = new Map<string, number>();
     const list: Item[] = [];
     const kept = new Set<HTMLElement>();
+    const placed: HTMLElement[] = [];
     for (const block of outer) {
       const title = titleOf(block);
       if (!title) continue;
       kept.add(block);
       const n = list.length + 1;
       list.push({ n, title });
+      placed.push(block);
       if (block.dataset.blk !== String(n)) block.dataset.blk = String(n);
       block.dataset.title = title;
       block.dataset.foldKey = keyOf(title, seen);
@@ -75,7 +77,10 @@ export function BlockNav({ side = true }: { side?: boolean }) {
       block.querySelectorAll(":scope > .blk-toggle, :scope > .card-head > .blk-toggle, :scope > .lab > .blk-toggle").forEach((button) => button.remove());
     });
     setItems((previous) => previous.length === list.length && previous.every((item, index) => item.title === list[index].title) ? previous : list);
-    setAllFolded(list.length > 0 && [...kept].every((block) => block.classList.contains("blk-folded")));
+    // where each block sits in the whole page (0..1), for the marks along the scroll edge
+    const total = Math.max(document.documentElement.scrollHeight, 1);
+    const next = placed.map((block) => Math.round(((block.getBoundingClientRect().top + window.scrollY) / total) * 1000) / 1000);
+    setMarks((previous) => previous.length === next.length && previous.every((value, index) => value === next[index]) ? previous : next);
   }, []);
 
   const later = useCallback(() => { if (!frame.current) frame.current = requestAnimationFrame(scan); }, [scan]);
@@ -86,6 +91,7 @@ export function BlockNav({ side = true }: { side?: boolean }) {
     const watcher = new MutationObserver(later);
     watcher.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
     window.addEventListener("hashchange", later);
+    window.addEventListener("resize", later);
     const click = (event: MouseEvent) => {
       const button = (event.target as Element).closest?.(".blk-toggle");
       const block = button?.closest<HTMLElement>("[data-blk]");
@@ -100,7 +106,7 @@ export function BlockNav({ side = true }: { side?: boolean }) {
     document.addEventListener("click", click);
     later();
     return () => {
-      watcher.disconnect(); window.removeEventListener("hashchange", later); document.removeEventListener("click", click);
+      watcher.disconnect(); window.removeEventListener("hashchange", later); window.removeEventListener("resize", later); document.removeEventListener("click", click);
       // reset it too: React's StrictMode runs this effect twice, and a cancelled frame left in `frame` would stop every later scan
       if (frame.current) { cancelAnimationFrame(frame.current); frame.current = 0; }
     };
@@ -126,22 +132,18 @@ export function BlockNav({ side = true }: { side?: boolean }) {
     if (block.dataset.foldKey && folded.current.delete(block.dataset.foldKey)) { save(folded.current); apply(block, false); }
     block.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   };
-  const foldAll = () => {
-    const fold = !allFolded;
-    document.querySelectorAll<HTMLElement>("[data-blk]").forEach((block) => { const key = block.dataset.foldKey; if (!key) return; if (fold) folded.current.add(key); else folded.current.delete(key); apply(block, fold); });
-    save(folded.current);
-    later();
-  };
-
   if (!side || items.length < 2) return null;
   return <>
-    <nav className="blk-left" aria-label="이 탭의 블록 목록">
-      <button type="button" className="blk-all" onClick={foldAll}>{allFolded ? "모두 펴기 >" : "모두 접기 ^"}</button>
-      {items.map((item) => <button key={item.n} type="button" className="blk-pill" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)} title={item.title}>
-        <span>{item.n}. {item.title}</span><i aria-hidden="true" /></button>)}
+    <nav className="blk-toc" aria-label="이 탭의 목차">
+      {items.map((item) => <button key={item.n} type="button" className="blk-row" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)} title={item.title}>
+        <b>{item.n}</b><span>{item.title}</span></button>)}
     </nav>
-    <nav className="blk-right" aria-label="블록 번호">
-      {items.map((item) => <button key={item.n} type="button" className="blk-num" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)} title={`${item.n}. ${item.title}`} aria-label={`${item.n}. ${item.title}`}>{item.n}</button>)}
-    </nav>
+    <div className="blk-scroll" aria-label="스크롤 위치별 블록">
+      {items.map((item, index) => <button key={item.n} type="button" className="blk-tick" style={{ top: `${(marks[index] ?? 0) * 100}%` }} aria-current={active === item.n ? "true" : undefined}
+        onClick={() => go(item.n)} aria-label={`${item.n}. ${item.title}`} />)}
+      <div className="blk-pills">
+        {items.map((item) => <button key={item.n} type="button" className="blk-pill" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)}><span>{item.n}. {item.title}</span><i aria-hidden="true" /></button>)}
+      </div>
+    </div>
   </>;
 }
