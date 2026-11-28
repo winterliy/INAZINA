@@ -1,18 +1,18 @@
 /* block list (left), numbers (right) and the ^ / > fold button of every block; see BlockNav.tsx */
-[data-blk] { position: relative; scroll-margin-top: 84px; }
-[data-blk] > .card-head, [data-blk] > .lab { position: relative; padding-right: 30px; }
-.stage .blk-toggle { position: absolute; top: 0; right: 0; width: 26px; height: 26px; min-height: 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink2); display: grid; place-items: center; }
+[data-blk] { scroll-margin-top: 84px; }
+/* the fold button sits right after the block's title (set by BlockNav), whatever layout the block has */
+.stage .blk-toggle { display: inline-grid; place-items: center; width: 22px; height: 22px; min-height: 0; margin: -3px 0 0 8px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--ink2); vertical-align: middle; }
 .stage .blk-toggle::before { content: ""; width: 7px; height: 7px; border-top: 1.6px solid currentColor; border-right: 1.6px solid currentColor; transform: translateY(1px) rotate(-45deg); } /* ^ open */
 .stage .blk-toggle[aria-expanded="false"]::before { transform: translateX(-1px) rotate(45deg); } /* > folded */
 .stage .blk-toggle:hover { color: var(--ink); background: var(--chip); }
-.tile[data-blk] > .blk-toggle { top: 12px; right: 12px; }
-.tile-dark[data-blk] > .blk-toggle { color: #cfcfca; }
+.tile-dark .blk-toggle { color: #cfcfca; }
+.tile-dark .blk-toggle:hover { color: #fff; background: rgba(255, 255, 255, .12); }
 
 /* folded: only the title (and its label column) stays */
 .blk-folded > .card-body, .blk-folded > .sec-body { display: none !important; }
 .blk-folded > .card-head .cap, .blk-folded > .card-head .actions { display: none; }
 .blk-folded.sec, .blk-folded.glass.card { padding-top: 16px !important; padding-bottom: 16px !important; }
-.blk-folded.tile > :not(.tile-label):not(.blk-toggle) { display: none !important; }
+.blk-folded.tile > :not(.tile-label) { display: none !important; }
 
 /* the window at the right of the content (follows the scroll) and the marks along the scroll edge (titles show on hover); both from 900px wide.
    Same look as the rest of the console: flat, hairlines, square corners, mono numbers. */
@@ -22,6 +22,8 @@
 .blk-toc { position: fixed; top: 96px; right: 36px; z-index: 15; box-sizing: border-box; width: clamp(44px, calc(50vw - 624px), 240px); max-height: calc(100vh - 128px); overflow-y: auto; scrollbar-width: none; padding: 6px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--canvas); }
 .blk-toc::-webkit-scrollbar { display: none; }
 .blk-toc:hover, .blk-toc:focus-within { width: 340px; z-index: 40; }
+.blk-scroll:hover ~ .blk-toc, .blk-scroll:focus-within ~ .blk-toc { opacity: 0; pointer-events: none; } /* the edge shows the titles now: never both on top of each other */
+.blk-toc { transition: opacity .12s; }
 .stage .blk-toc .blk-row { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 6px; align-items: baseline; width: 100%; min-height: 0; padding: 7px 0; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--ink); font-size: 13px; line-height: 1.3; text-align: left; }
 .stage .blk-toc .blk-row:last-child { border-bottom: 0; }
 .blk-row > b { color: var(--ink2); font: 400 12px var(--font-mono); font-variant-numeric: tabular-nums; }

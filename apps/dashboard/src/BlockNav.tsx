@@ -27,6 +27,14 @@ function spread(marks: number[], height: number, gap = 30, top = 86, bottom = 16
 const load = (): Set<string> => { try { return new Set(JSON.parse(localStorage.getItem(STORE) ?? "[]")); } catch { return new Set(); } };
 const save = (folded: Set<string>) => { try { localStorage.setItem(STORE, JSON.stringify([...folded].slice(-400))); } catch { /* private mode */ } };
 
+/** The element that holds a block's title: the fold button goes at its end, so it is always right next to the title. */
+function titleElement(block: Element): Element | null {
+  if (block.matches(".glass.card")) return block.querySelector(":scope > .card-head h2");
+  if (block.matches(".sec")) return block.querySelector(":scope > .lab small") ?? block.querySelector(":scope > .lab p");
+  return block.querySelector(":scope > .tile-label");
+}
+const toggleOf = (block: Element): HTMLButtonElement | null => titleElement(block)?.querySelector<HTMLButtonElement>(":scope > .blk-toggle") ?? null;
+
 function titleOf(block: Element): string {
   const text = (selector: string) => block.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
   const raw = block.matches(".glass.card") ? text(":scope > .card-head h2") : block.matches(".sec") ? text(":scope > .lab small") || text(":scope > .lab p") : text(":scope > .tile-label");
@@ -50,7 +58,7 @@ export function BlockNav({ side = true }: { side?: boolean }) {
 
   const apply = (block: HTMLElement, isFolded: boolean) => {
     block.classList.toggle("blk-folded", isFolded);
-    const button = block.querySelector<HTMLButtonElement>(":scope > .blk-toggle, :scope > .card-head > .blk-toggle, :scope > .lab > .blk-toggle");
+    const button = toggleOf(block);
     if (button) { button.setAttribute("aria-expanded", String(!isFolded)); button.title = isFolded ? "펴기" : "접기"; button.setAttribute("aria-label", `${block.dataset.title ?? "블록"} ${isFolded ? "펴기" : "접기"}`); }
   };
 
@@ -75,17 +83,17 @@ export function BlockNav({ side = true }: { side?: boolean }) {
       if (block.dataset.blk !== String(n)) block.dataset.blk = String(n);
       block.dataset.title = title;
       block.dataset.foldKey = keyOf(title, seen);
-      if (!block.querySelector(":scope > .blk-toggle, :scope > .card-head > .blk-toggle, :scope > .lab > .blk-toggle")) {
+      if (!toggleOf(block)) {
         const button = document.createElement("button");
         button.type = "button"; button.className = "blk-toggle";
-        (block.querySelector(":scope > .card-head") ?? block.querySelector(":scope > .lab") ?? block).appendChild(button);
+        titleElement(block)?.appendChild(button);
       }
       apply(block, folded.current.has(block.dataset.foldKey));
     }
     root.querySelectorAll<HTMLElement>("[data-blk]").forEach((block) => { // no longer a block (content changed): undo
       if (kept.has(block)) return;
       block.removeAttribute("data-blk"); block.removeAttribute("data-title"); block.removeAttribute("data-fold-key"); block.classList.remove("blk-folded");
-      block.querySelectorAll(":scope > .blk-toggle, :scope > .card-head > .blk-toggle, :scope > .lab > .blk-toggle").forEach((button) => button.remove());
+      toggleOf(block)?.remove();
     });
     setItems((previous) => previous.length === list.length && previous.every((item, index) => item.title === list[index].title) ? previous : list);
     // where each block sits in the whole page (0..1), for the marks along the scroll edge
@@ -146,14 +154,14 @@ export function BlockNav({ side = true }: { side?: boolean }) {
   };
   if (!side || items.length < 2) return null;
   return <>
-    <nav className="blk-toc" aria-label="이 탭의 목차">
-      {items.map((item) => <button key={item.n} type="button" className="blk-row" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)}>
-        <b>{item.n}</b><span>{item.title}</span></button>)}
-    </nav>
     <div className="blk-scroll" aria-label="스크롤 위치별 블록">
       {spread(marks, height).map((y, index) => items[index] && <button key={items[index].n} type="button" className="blk-mark" style={{ top: `${y}px` }} aria-current={active === items[index].n ? "true" : undefined}
         onClick={() => go(items[index].n)} aria-label={`${items[index].n}. ${items[index].title}`}>
         <span className="blk-label">{items[index].n}. {items[index].title}</span><i aria-hidden="true" /></button>)}
     </div>
+    <nav className="blk-toc" aria-label="이 탭의 목차">
+      {items.map((item) => <button key={item.n} type="button" className="blk-row" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)}>
+        <b>{item.n}</b><span>{item.title}</span></button>)}
+    </nav>
   </>;
 }
