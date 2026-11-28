@@ -98,7 +98,11 @@ export function BlockNav() {
     };
     document.addEventListener("click", click);
     later();
-    return () => { watcher.disconnect(); window.removeEventListener("hashchange", later); document.removeEventListener("click", click); if (frame.current) cancelAnimationFrame(frame.current); };
+    return () => {
+      watcher.disconnect(); window.removeEventListener("hashchange", later); document.removeEventListener("click", click);
+      // reset it too: React's StrictMode runs this effect twice, and a cancelled frame left in `frame` would stop every later scan
+      if (frame.current) { cancelAnimationFrame(frame.current); frame.current = 0; }
+    };
   }, [later]);
 
   useEffect(() => { // which block is at the top of the screen
