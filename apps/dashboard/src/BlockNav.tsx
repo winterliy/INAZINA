@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { shortTitle } from "./blockTitle";
 import "./blocknav.css";
 
 /**
@@ -38,7 +39,7 @@ const toggleOf = (block: Element): HTMLButtonElement | null => titleElement(bloc
 function titleOf(block: Element): string {
   const text = (selector: string) => block.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
   const raw = block.matches(".glass.card") ? text(":scope > .card-head h2") : block.matches(".sec") ? text(":scope > .lab small") || text(":scope > .lab p") : text(":scope > .tile-label");
-  return raw.replace(/^\d+\s*\/\s*/, "").slice(0, 60);
+  return raw ? shortTitle(raw) : "";
 }
 const keyOf = (title: string, seen: Map<string, number>) => {
   const page = location.hash.replace(/^#/, "").split("/")[0] || "home";
@@ -55,6 +56,21 @@ export function BlockNav({ side = true }: { side?: boolean }) {
   const [height, setHeight] = useState(() => window.innerHeight);
   const folded = useRef<Set<string>>(load());
   const frame = useRef(0);
+  const toc = useRef<HTMLElement>(null);
+
+  // The window is as wide as its longest title (no empty space): measure it with every title shown and hand the width to the CSS.
+  useLayoutEffect(() => {
+    const box = toc.current;
+    if (!box) return;
+    const measure = () => {
+      box.classList.add("blk-measure");
+      const natural = Math.ceil(box.getBoundingClientRect().width);
+      box.classList.remove("blk-measure");
+      box.style.setProperty("--blk-natural", `${natural}px`);
+    };
+    measure();
+    void document.fonts?.ready.then(measure); // the web fonts change the widths once they have loaded
+  }, [items]);
 
   const apply = (block: HTMLElement, isFolded: boolean) => {
     block.classList.toggle("blk-folded", isFolded);
@@ -146,22 +162,27 @@ export function BlockNav({ side = true }: { side?: boolean }) {
     return () => window.removeEventListener("scroll", onScroll);
   }, [items]);
 
+  // A mouse press acts at once (a click is lost when the element moves between press and release); Enter/Space still work through click.
+  const hit = (n: number) => ({
+    onPointerDown: (event: React.PointerEvent) => { if (event.button === 0) { event.preventDefault(); go(n); } },
+    onClick: (event: React.MouseEvent) => { if (event.detail === 0) go(n); },
+  });
   const go = (n: number) => {
     (document.activeElement as HTMLElement | null)?.blur?.(); // the clicked button must not keep the list open once the pointer has left
     const block = document.querySelector<HTMLElement>(`[data-blk="${n}"]`);
     if (!block) return;
     if (block.dataset.foldKey && folded.current.delete(block.dataset.foldKey)) { save(folded.current); apply(block, false); }
-    block.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+    block.scrollIntoView({ block: "start" }); // at once: a smooth scroll over a 17000px tab takes seconds and is cancelled by any other scroll
   };
   if (!side || items.length < 2) return null;
   return <>
     <div className="blk-scroll" aria-label="스크롤 위치별 블록">
       {spread(marks, height).map((y, index) => items[index] && <button key={items[index].n} type="button" className="blk-mark" style={{ top: `${y}px` }} aria-current={active === items[index].n ? "true" : undefined}
-        onClick={() => go(items[index].n)} aria-label={`${items[index].n}. ${items[index].title}`}>
+        {...hit(items[index].n)} aria-label={`${items[index].n}. ${items[index].title}`}>
         <span className="blk-label">{items[index].n}. {items[index].title}</span><i aria-hidden="true" /></button>)}
     </div>
-    <nav className="blk-toc" aria-label="이 탭의 목차">
-      {items.map((item) => <button key={item.n} type="button" className="blk-row" aria-current={active === item.n ? "true" : undefined} onClick={() => go(item.n)}>
+    <nav ref={toc} className="blk-toc" aria-label="이 탭의 목차">
+      {items.map((item) => <button key={item.n} type="button" className="blk-row" aria-current={active === item.n ? "true" : undefined} {...hit(item.n)}>
         <b>{item.n}</b><span>{item.title}</span></button>)}
     </nav>
   </>;
