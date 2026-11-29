@@ -5,7 +5,6 @@ import time
 from decimal import Decimal, InvalidOperation, ROUND_CEILING
 from managers.market_session_manager import MarketSessionManager
 
-from database.user_db import TREASURY_USER_ID
 from managers.investment_manager import InvestmentManager
 from managers.rate_manager import RateManager
 from managers.accounting_journal import AccountingJournal

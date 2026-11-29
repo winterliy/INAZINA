@@ -11,7 +11,6 @@ from dataclasses import replace
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from database import DatabaseManager
-from database.unified import UnifiedConnection
 from managers.movement_history_manager import MovementHistoryManager
 from managers.market_session_manager import MarketSessionManager
 from managers.auto_target_engine import AutoTargetConfig, TargetCycle, cycle_bounds, sample_target, target_pull

@@ -4,7 +4,7 @@ from functions.exact_money import ExactDecimal
 from functions.money import base_currency_code
 
 import time
-from database.user_db import TREASURY_USER_ID, ACTIVE_OR_TREASURY
+from database.user_db import ACTIVE_OR_TREASURY
 from functions.money import (parse_currency_money, currency_precision,
                              to_minor_units, from_minor_units)
 from managers.market_session_manager import MarketSessionManager

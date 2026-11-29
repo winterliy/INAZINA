@@ -12,14 +12,13 @@ import time
 from pathlib import Path
 from datetime import datetime
 from decimal import Decimal
-from database.user_db import TREASURY_USER_ID
 from functions.interaction_reliability import (
     discord_request,
     send_interaction_notice,
 )
 from functions.interaction_checks import owner_interaction_check
 from functions.price_chart import render_price_chart, render_rate_chart
-from functions.technical_indicators import UPPER_INDICATORS, LOWER_INDICATORS, candle_interval, build_candles, KST
+from functions.technical_indicators import UPPER_INDICATORS, LOWER_INDICATORS, build_candles, KST
 from managers.market_manager import EXCHANGE_INDEX_PREFIX
 from managers.rate_manager import RateManager
 from managers.currency_exchange_manager import CurrencyExchangeManager

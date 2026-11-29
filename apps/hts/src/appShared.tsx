@@ -88,8 +88,4 @@ export const wholeNumber = (value: string) => /^\d+$/.test(value) && Number.isSa
 export type LockProps = HTMLAttributes<HTMLElement> & { "data-login-label"?: string };
 export type Lock = (label: string) => LockProps;
 
-export function groupAmount(value: string) {
-  const [whole, fraction] = value.split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
-}
+export { groupAmount } from "../../shared/money";

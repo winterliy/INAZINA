@@ -5,7 +5,6 @@ import time
 from fractions import Fraction
 from decimal import Decimal
 
-from database.user_db import TREASURY_USER_ID
 from functions.quantities import parse_quantity, quantity_number, quantity_units, fractional_enabled, QUANTITY_SCALE
 from managers.currency_manager import CurrencyManager, SCALE, MAX_UNITS
 from managers.market_session_manager import MarketSessionManager

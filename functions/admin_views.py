@@ -6,7 +6,6 @@ import math
 import discord
 
 from functions.amount_limits import MAX_NATIVE
-from functions.admin_access import resolve_user_role
 from functions.admin_embeds import admin_response
 
 

@@ -10,7 +10,6 @@ When an author deletes a post or comment it is removed from the database at
 once (a post takes its comments, reactions and reports with it). Replies to a
 deleted comment stay, as ordinary comments. Administrators may also hide.
 """
-import os
 import re
 import time
 from pathlib import Path

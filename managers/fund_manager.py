@@ -64,8 +64,6 @@ class FundManager:
             if not 0 <= funding <= MAX_MONEY:
                 raise ValueError('전환에 필요한 현금이 펀드 계정 한도를 초과합니다.')
             if funding:
-                from database.user_db import TREASURY_USER_ID
-                from managers.user_manager import UserManager
                 user = conn.execute('SELECT * FROM users WHERE user_id=?', (str(actor),)).fetchone()
                 if resolve_user_role(str(actor), dict(user)) != 'admin':
                     raise ValueError('기존 펀드의 국고 자금 이전은 관리자만 할 수 있습니다.')

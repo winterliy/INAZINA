@@ -1369,7 +1369,7 @@ class CurrencyDB(DBManager):
               UPDATE market_orders SET limit_price_minor_units=CAST(ROUND(NEW.limit_price*({scale})) AS INTEGER),
                 limit_price_decimal_places=COALESCE((SELECT decimal_places FROM currencies WHERE code=NEW.quote_currency),0)
               WHERE order_id=NEW.order_id; END""")
-        self.execute(f"""CREATE TRIGGER trg_market_order_limit_price_minor
+        self.execute("""CREATE TRIGGER trg_market_order_limit_price_minor
             AFTER UPDATE OF limit_price_minor_units,limit_price_decimal_places ON market_orders
             WHEN NEW.limit_price_minor_units IS NOT OLD.limit_price_minor_units
               OR NEW.limit_price_decimal_places IS NOT OLD.limit_price_decimal_places BEGIN

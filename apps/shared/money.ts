@@ -143,3 +143,9 @@ export function moneyDivide(value: Money, divisor: Money, places = 6): string {
   const units = absolute / base + (absolute % base * 2n >= base ? 1n : 0n);
   return minorMoney(negative ? -units : units, places);
 }
+
+export function groupAmount(value: string) {
+  const [whole, fraction] = value.split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
+}

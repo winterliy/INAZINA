@@ -1,5 +1,5 @@
 """Company journals and reports. No share-price-derived fictional operating income."""
-from functions.exact_money import ExactDecimal, native_value
+from functions.exact_money import ExactDecimal
 from functions.amount_limits import MAX_NATIVE, MAX_MINOR
 from functions.money import base_currency_code
 import json
@@ -9,7 +9,6 @@ import uuid
 from datetime import datetime, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from zoneinfo import ZoneInfo
-from database.db_manager import DBManager
 from database.financial_db import ACCOUNTS
 from functions.time_utils import validate_epoch
 

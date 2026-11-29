@@ -9,7 +9,7 @@ import time
 from contextlib import nullcontext
 
 from database import DatabaseManager
-from database.user_db import TREASURY_USER_ID, ACTIVE_OR_TREASURY, IS_TREASURY
+from database.user_db import ACTIVE_OR_TREASURY
 from functions.money import round_money
 from managers.market_session_manager import MarketSessionManager
 from managers.order_validation import validate_limit_order

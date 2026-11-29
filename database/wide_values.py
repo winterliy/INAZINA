@@ -1,6 +1,5 @@
 """SQLite-safe exact decimal scalars, arithmetic and aggregate functions."""
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, getcontext
-from fractions import Fraction
 import sqlite3
 from functions.amount_limits import DECIMAL_PRECISION, SQLITE_MAX_INTEGER, JS_SAFE_INTEGER
 from functions.exact_money import ExactDecimal, decimal_value, decimal_text

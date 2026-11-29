@@ -1,5 +1,5 @@
 """Append-only, currency-minor-unit journal for financial institutions."""
-from functions.exact_money import ExactDecimal, native_value
+from functions.exact_money import ExactDecimal
 from functions.money import base_currency_code
 
 from decimal import Decimal
@@ -124,7 +124,7 @@ class BankJournal:
         Balances created before journal coverage was introduced are intentionally
         reported as missing/mismatched rather than silently repaired.
         """
-        from functions.money import currency_precision, round_currency, to_minor_units
+        from functions.money import currency_precision, round_currency
 
         accounts = conn.execute(
             "SELECT a.quote_currency,a.account_type,a.balance,a.balance_units "

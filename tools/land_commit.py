@@ -15,7 +15,7 @@ yours. This tool builds the commit from HEAD plus only what you name, tests it i
 Changed .py files are always compiled first. One landing at a time (a lock), and if master moved meanwhile the candidate is rebuilt on top.
 Never run `git stash`, `git checkout -- <file>` or `git reset --hard` in the shared tree: that destroys other sessions' work.
 """
-import argparse, os, re, shutil, subprocess, sys, tempfile, time
+import argparse, os, re, shutil, subprocess, tempfile, time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]

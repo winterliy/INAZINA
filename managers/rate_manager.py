@@ -1,5 +1,5 @@
 """Game policy rates and nationality-specific legal interest-rate caps."""
-from functions.exact_money import ExactDecimal, native_value
+from functions.exact_money import ExactDecimal
 from functions.money import base_currency_code
 
 import math
@@ -194,7 +194,6 @@ class RateManager:
             low = -100 if key == "base_rate" else 0
             if isinstance(percent, bool) or not math.isfinite(rate) or not low <= rate <= 100:
                 raise ValueError(f"{self.KEYS[key]}는 {low}~100%여야 합니다.")
-            from managers.bank_journal import BankJournal
             now = validate_epoch(now, "적용 시각은 유효한 UNIX 시각이어야 합니다.")
             with (self.db.atomic(("system",)) if conn is None else nullcontext(conn)) as conn:
                 conn.execute("INSERT INTO system.settings (key, value) VALUES (?, ?) "
@@ -215,7 +214,6 @@ class RateManager:
             if isinstance(percent, bool) or not math.isfinite(rate) or not low <= rate <= 100:
                 raise ValueError(f"{self.KEYS[key]}는 {low}~100%여야 합니다.")
             wall_now = time.time()
-            from managers.bank_journal import BankJournal
             now = validate_epoch(wall_now if now is None else now, "적용 시각은 유효한 UNIX 시각이어야 합니다.")
             country = str(nationality or "").strip()
             if not country:
@@ -426,7 +424,6 @@ class RateManager:
         country = str(nationality or "").strip()
         if not country:
             return {}
-        from managers.bank_journal import BankJournal
         when = validate_epoch(now, "시장금리 재평가 시각은 유효한 UNIX 시각이어야 합니다.")
         deposits = conn.execute(
             "SELECT COALESCE(SUM(a.balance),0) amount FROM accounts a "
@@ -1741,7 +1738,6 @@ class RateManager:
             if key not in MARKET_RATE_NAMES:
                 raise ValueError("기준지표는 funding/bank_bond/treasury 중 하나여야 합니다.")
             tenor, rate = int(tenor_days), float(percent)
-            from managers.bank_journal import BankJournal
             when = validate_epoch(now, "시장금리 적용 시각은 유효한 UNIX 시각이어야 합니다.")
             if tenor <= 0 or not math.isfinite(rate) or not -100 <= rate <= 100:
                 raise ValueError("만기는 양의 정수, 시장금리는 -100~100%여야 합니다.")

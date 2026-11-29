@@ -10,7 +10,7 @@ Banks are created by the dashboard, by the default bank, and by products naming 
 issuer (a database trigger), so :func:`ensure_all` runs at startup and whenever the bank
 list is read; :func:`ensure` runs right after the dashboard creates a bank.
 """
-from functions.exact_money import ExactDecimal, native_value
+from functions.exact_money import ExactDecimal
 from managers.company_account_manager import CompanyAccounts
 
 INDUSTRY = "은행"

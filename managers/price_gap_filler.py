@@ -18,7 +18,6 @@ import random
 import time
 
 from functions import trading_hours
-from managers.market_session_manager import MarketSessionManager
 
 VIEWABLE_SECONDS = 30 * 86400   # the longest bounded chart range ("1m")
 MIN_GAP_SECONDS = 60            # shorter pauses are left as they are

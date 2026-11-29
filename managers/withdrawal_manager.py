@@ -19,7 +19,7 @@ import sqlite3
 import time
 
 from managers.bank_journal import BankJournal
-from managers.currency_manager import CurrencyManager, SCALE
+from managers.currency_manager import CurrencyManager
 from managers.nationality_manager import NationalityManager
 
 RETENTION_SECONDS = 365 * 86400

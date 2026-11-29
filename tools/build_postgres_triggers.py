@@ -17,7 +17,7 @@ import textwrap
 import sqlglot
 from sqlglot import exp
 
-from build_postgres_schema import DROPPED, FOLDED, MERGED, rewrite, target_table
+from build_postgres_schema import DROPPED, MERGED, rewrite, target_table
 
 # Rows of a merged/folded source table inside its new table.
 ROW_FILTER = {

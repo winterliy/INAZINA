@@ -4,7 +4,7 @@ This module stores review metadata only. It deliberately accepts no names,
 government identifiers, document images, or free-text evidence.
 """
 from functions.amount_limits import MAX_NATIVE
-from functions.exact_money import ExactDecimal, native_value
+from functions.exact_money import ExactDecimal
 
 from decimal import Decimal, InvalidOperation
 import json

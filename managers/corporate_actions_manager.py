@@ -7,7 +7,7 @@ import time
 import uuid
 from collections import defaultdict
 from fractions import Fraction
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, ROUND_CEILING
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 
 from database.db_manager import DBManager
 from database.user_db import TREASURY_USER_ID

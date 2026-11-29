@@ -3,7 +3,6 @@ from functions.exact_money import ExactDecimal
 from functions.money import base_currency_code
 
 from functions.dr_pricing import alert_state, reference_metrics
-from managers.bank_journal import BankJournal
 from functions.time_utils import validate_epoch
 
 

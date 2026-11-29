@@ -1,5 +1,5 @@
 """Lightweight forward-looking loan loss estimates for the bank simulation."""
-from functions.exact_money import ExactDecimal, native_value
+from functions.exact_money import ExactDecimal
 from functions.money import base_currency_code
 
 from datetime import datetime, timezone
@@ -758,7 +758,6 @@ class CreditRiskManager:
     @staticmethod
     def configure_scenarios(conn, nationality, actor_id, scenarios, *, now=None):
         """Replace the three country ECL scenarios as one audited policy change."""
-        import time
         country = str(nationality or "").strip()
         from managers.compliance_manager import ComplianceManager
         ComplianceManager._require_admin(conn, actor_id)

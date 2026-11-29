@@ -201,7 +201,7 @@ class CompanyAccounts:
         and collateral; treasury: the company's own shares at cost; debt: loans.
         """
         investments = treasury = Decimal(0)
-        from functions.money import currency_precision, from_minor_units
+        from functions.money import currency_precision
         for lot in conn.execute("SELECT holding_id,asset_code,quantity,average_cost_minor_units FROM user_assets WHERE user_id=?", (account,)):
             currency = cls._currency_of(conn, lot["asset_code"])
             places = currency_precision(conn, currency)

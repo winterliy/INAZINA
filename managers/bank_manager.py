@@ -10,7 +10,7 @@ import time
 from decimal import Decimal
 from datetime import datetime, timezone
 from database import DatabaseManager
-from database.user_db import TREASURY_USER_ID, ACTIVE_OR_TREASURY, IS_TREASURY
+from database.user_db import ACTIVE_OR_TREASURY, IS_TREASURY
 from functions.money import (round_money, round_currency, parse_currency_money,
                              currency_precision, to_minor_units)
 from functions.interest_calc import year_fraction, year_fraction_decimal
@@ -183,7 +183,7 @@ class BankManager:
     def _release_ecl_allowance(conn, loan_id, issuer, currency, *, now=None, reason="settled"):
         """Reverse a loan's remaining allowance when its exposure is fully closed."""
         from functions.money import (currency_precision, from_minor_units,
-                                     round_currency, to_minor_units)
+                                     to_minor_units)
 
         row = conn.execute(
             "SELECT ecl_allowance,ecl_allowance_minor_units FROM accounts.loans WHERE loan_id=?",

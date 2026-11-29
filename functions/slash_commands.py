@@ -1,4 +1,3 @@
-from functions.money import base_currency_code
 import asyncio
 import copy
 import discord
@@ -14,10 +13,8 @@ from functions.interaction_reliability import discord_request, retry_discord_req
 from functions.shared_actions import execute_shared_action
 from functions.discord_views import (
     AccountCloseView,
-    AccountOpenView,
     AccountProductOpenView,
     InfoPanelView,
-    AssetAccountsView,
     LoanProductApplyView,
     LoanRepaymentView,
     PriceMovementView,

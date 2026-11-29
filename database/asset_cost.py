@@ -1,6 +1,6 @@
 """Canonical per-unit cost handling for market asset positions."""
 from functions.exact_money import ExactDecimal
-from decimal import Decimal, ROUND_HALF_UP, localcontext
+from decimal import Decimal, localcontext
 from fractions import Fraction
 from database.exact_cost_basis import rounded_nonnegative
 

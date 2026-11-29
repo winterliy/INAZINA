@@ -8,7 +8,7 @@ import discord
 from database.user_db import TREASURY_USER_ID
 from database.db_manager import DBManager
 from functions.admin_views import MarketEventModal
-from functions.admin_embeds import admin_embed, admin_response, admin_help_embed
+from functions.admin_embeds import admin_embed, admin_response
 from functions.shared_actions import execute_shared_action
 from managers.admin_control_manager import ENTITIES, EXAMPLES
 from managers.currency_exchange_manager import display_units
@@ -593,7 +593,7 @@ class AdminPrefixRegistry:
         if not admin_allowed(self.bot,message.author.id):
             # Ordinary users receive no reply and no administrator interface.
             return
-        from managers.admin_commands_manager import AdminCommandsManager,COMMANDS,USAGE
+        from managers.admin_commands_manager import AdminCommandsManager,COMMANDS
         import shlex
         from decimal import InvalidOperation
         session = None

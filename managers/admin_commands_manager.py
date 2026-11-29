@@ -8,9 +8,8 @@ import time
 import secrets
 from decimal import Decimal, ROUND_HALF_UP
 from database.db_manager import DBManager
-from database.user_db import TREASURY_USER_ID
 from managers.admin_control_manager import ENTITIES, KINDS, BOND_FEATURES, SAVING_KINDS
-from managers.currency_exchange_manager import SCALE, MAX_UNITS, amount_units, display_units
+from managers.currency_exchange_manager import SCALE, MAX_UNITS, display_units
 from managers.rate_manager import RateManager
 from functions.money import parse_currency_money
 from managers.compliance_commands import KYC_USAGE, AML_USAGE, run_compliance_command

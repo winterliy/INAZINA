@@ -4,19 +4,15 @@ from datetime import datetime, timezone
 from contextlib import nullcontext
 from decimal import Decimal, DecimalException
 import math
-import time
 from database import DatabaseManager
-from database.user_db import TREASURY_USER_ID
 from functions.interest_calc import (
     calculate_compound_interest_decimal,
     calculate_simple_interest_decimal,
 )
-from functions.tax_calc import calculate_income_tax
 from functions.money import (
-    from_minor_units, round_money, round_currency, currency_precision,
+    from_minor_units, round_currency, currency_precision,
     to_minor_units,
 )
-from managers.bank_journal import BankJournal
 from managers.bank_manager import BankManager
 from managers.credit_score_manager import CreditScoreManager
 from managers.rate_manager import RateManager

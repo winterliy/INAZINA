@@ -125,7 +125,7 @@ def initialize(db):
         initial_nav INTEGER NOT NULL CHECK(initial_nav>0),
         created_epoch INTEGER NOT NULL
     )""")
-    db.execute(f"""CREATE TABLE IF NOT EXISTS fund_cash_ledger (
+    db.execute("""CREATE TABLE IF NOT EXISTS fund_cash_ledger (
         entry_id INTEGER PRIMARY KEY AUTOINCREMENT,
         product_code TEXT NOT NULL REFERENCES fund_accounts(product_code),
         event TEXT NOT NULL, amount INTEGER NOT NULL, balance INTEGER NOT NULL,

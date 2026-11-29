@@ -58,7 +58,6 @@ class MoneyDisplay:
 
     def text(self,text,relative=True):
         import re
-        from fractions import Fraction
         if not text:return text
         pattern=r'(?<![\w.])([−-]?\d[\d,]*(?:\.\d+)?)[ \t]+('+ '|'.join(re.escape(k) for k in self.places) +r')\b'
         def money(match):

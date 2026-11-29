@@ -16,7 +16,7 @@ Weights follow the shape of bureau scorecards (payment history dominates)
 but are simulator assumptions kept in credit_score_policy, not a calibrated
 model of any real bureau.
 """
-from functions.exact_money import ExactDecimal, native_value
+from functions.exact_money import ExactDecimal
 import json
 import math
 import time

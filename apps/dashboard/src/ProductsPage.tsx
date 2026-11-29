@@ -1,3 +1,4 @@
+import { groupAmount } from "../../shared/money";
 import { promptDialog } from "../../shared/dialogs";
 import { AccountKindPicker } from "./accountKinds";
 import type { Money } from "../../shared/money";
@@ -517,11 +518,6 @@ function fieldValue(value: unknown) {
   return typeof value === "number" ? number(value) : String(value);
 }
 
-function groupAmount(value: string) {
-  const [whole, fraction] = value.split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
-}
 
 function drDeviationLabel(state: string) {
   return ({ normal: "정상 범위", premium: "10% 이상 고평가", discount: "10% 이상 저평가", unavailable: "산출 불가", unobserved: "첫 관측" } as Record<string, string>)[state] ?? state;

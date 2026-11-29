@@ -1,3 +1,4 @@
+import { groupAmount } from "../../shared/money";
 import { validMoney, moneyCompare, minorMoney, formatMoney } from "../../shared/money";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
@@ -279,8 +280,3 @@ export function CompliancePage({ ctx }: { ctx: Ctx }) {
   </>;
 }
 
-function groupAmount(value: string) {
-  const [whole, fraction] = value.split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
-}

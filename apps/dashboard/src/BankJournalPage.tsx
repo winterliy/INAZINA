@@ -1,3 +1,4 @@
+import { groupAmount } from "../../shared/money";
 import { formatMoney, moneyAdd, moneyCompare, moneyDivide, moneyMultiply, minorMoney, type Money } from "../../shared/money";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
@@ -295,11 +296,6 @@ export function BankJournalPage({ ctx, bank }: { ctx: Ctx; bank?: string }) {
   </Card>;
 }
 
-function groupAmount(value: string) {
-  const [whole, fraction] = value.split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return fraction === undefined ? grouped : `${grouped}.${fraction}`;
-}
 
 const money = formatMoney;
 

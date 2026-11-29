@@ -13,7 +13,6 @@ from decimal import Decimal, InvalidOperation
 
 from functions.admin_access import resolve_user_role
 from functions.money import parse_money, round_money
-from database.user_db import TREASURY_USER_ID
 from managers.currency_manager import CurrencyManager, SCALE
 from managers.currency_exchange_manager import CurrencyExchangeManager
 from managers.market_session_manager import MarketSessionManager

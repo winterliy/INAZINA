@@ -7,7 +7,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from contextlib import nullcontext
 
 from database import DatabaseManager
-from database.user_db import TREASURY_USER_ID, ACTIVE_OR_TREASURY, IS_TREASURY
+from database.user_db import ACTIVE_OR_TREASURY, IS_TREASURY
 
 
 def _issuer(conn, product_code):
@@ -24,7 +24,7 @@ def _issuer(conn, product_code):
 
 def _treasury_move(conn, product_code, amount):
     """Positive amount: the issuing treasury receives; negative: it pays."""
-    from managers.currency_manager import CurrencyManager, SCALE
+    from managers.currency_manager import CurrencyManager
     from functions.money import currency_precision, to_minor_units
     treasury, currency = _issuer(conn, product_code)
     places = currency_precision(conn, currency)

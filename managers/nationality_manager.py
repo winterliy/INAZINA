@@ -15,7 +15,6 @@ Order (each step only runs when the previous one succeeded):
    the user to the new nationality.
 """
 from functions.money import base_currency_code
-import json
 import time
 from decimal import Decimal, ROUND_CEILING
 
