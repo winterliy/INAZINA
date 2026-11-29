@@ -1,17 +1,22 @@
 {
   "terms": {
-    "effectiveEpoch": 1798383600,
-    "announcedEpoch": 1795871220,
+    "effectiveEpoch": 1798470000,
+    "announcedEpoch": 1795934454,
     "important": true
   },
   "privacy": {
-    "effectiveEpoch": 1798383600,
-    "announcedEpoch": 1795871223,
+    "effectiveEpoch": 1798470000,
+    "announcedEpoch": 1795934454,
     "important": true
   },
   "internal": {
-    "effectiveEpoch": 1796396400,
-    "announcedEpoch": 1795871223,
+    "effectiveEpoch": 1796482800,
+    "announcedEpoch": 1795934454,
+    "important": false
+  },
+  "operations": {
+    "effectiveEpoch": 1796482800,
+    "announcedEpoch": 1795934454,
     "important": false
   }
 }
