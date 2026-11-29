@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "docs" / "charter" / "이사회-규정.txt"
 FOLDER = "r/9afb18aacb0f"  # the random part of the address; change it (and footerLinks.ts) to move the file
 OUTPUT = ROOT / "apps" / "site" / "public" / FOLDER / "board-charter.pdf"
+LOGO = ROOT / "apps" / "site" / "public" / "inazina-logo.svg"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 HANG = re.compile(r"^[①-⑳㉑-㉟]")
 HO = re.compile(r"^\d{1,2}\.\s")
@@ -22,8 +23,17 @@ MOK = re.compile(r"^[가-힣]\.\s")
 
 CSS = """
 @page { size: A4; margin: 22mm 20mm 24mm; @bottom-center { content: counter(page) " / " counter(pages); font: 9pt 'Apple SD Gothic Neo', sans-serif; color: #777; } }
-body { font: 10.5pt/1.75 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif; color: #111; }
-h1 { text-align: center; font-size: 20pt; margin: 0 0 6pt; letter-spacing: .02em; }
+@page cover { margin: 0; @bottom-center { content: none; } }
+.cover { page: cover; height: 297mm; box-sizing: border-box; padding: 0 22mm; overflow: hidden; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; }
+.cover .logo { width: 82mm; margin-bottom: 30mm; }
+.cover .logo svg { width: 100%; height: auto; display: block; }
+.cover h1 { font-size: 30pt; margin: 0 0 6mm; letter-spacing: .06em; font-weight: 700; }
+.cover .en { font-size: 12pt; letter-spacing: .22em; text-transform: uppercase; color: #555; margin: 0 0 22mm; }
+.cover .rule { width: 18mm; height: 1.2mm; background: #1f3fff; margin: 0 0 14mm; }
+.cover .when { font-size: 11.5pt; color: #333; margin: 0; }
+.cover .org { position: absolute; bottom: 24mm; left: 0; right: 0; font-size: 10.5pt; letter-spacing: .3em; color: #666; }
+body { margin: 0; font: 10.5pt/1.75 'Apple SD Gothic Neo', 'Noto Sans KR', sans-serif; color: #111; }
+h1.main { text-align: center; font-size: 20pt; margin: 0 0 6pt; letter-spacing: .02em; }
 .date { text-align: right; color: #555; margin: 0 0 18pt; }
 h2 { text-align: center; font-size: 13pt; margin: 22pt 0 8pt; }
 h3 { font-size: 10.5pt; margin: 14pt 0 3pt; break-after: avoid; }
@@ -51,7 +61,10 @@ def render(text):
         else:
             cls = "hang" if HANG.match(line) else "ho" if HO.match(line) else "mok" if MOK.match(line) else ""
             out.append(f"<p{' class=' + cls if cls else ''}>{html.escape(line)}</p>")
-    return title, f'<h1>{html.escape(title)}</h1><p class="date">{html.escape(date)}</p>' + "\n".join(out)
+    logo = re.sub(r"^<\?xml[^>]*>\s*", "", LOGO.read_text(encoding="utf-8"))
+    cover = (f'<section class="cover"><div class="logo">{logo}</div><h1>{html.escape(title.replace("INAZINA ", "", 1))}</h1>'
+             f'<p class="en">Board of Directors Charter</p><div class="rule"></div><p class="when">{html.escape(date)}</p><p class="org">INAZINA</p></section>')
+    return title, cover + f'<h1 class="main">{html.escape(title)}</h1><p class="date">{html.escape(date)}</p>' + "\n".join(out)
 
 
 def main():
