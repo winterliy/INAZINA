@@ -2137,7 +2137,7 @@ def admin_market_flows(limit=100):
 # Log tables an administrator may clear: (table, id column, condition that keeps a row deletable).
 LOG_TABLES = {
     "events": ("market_events", "event_id", "ends_epoch<=:now"),
-    "flows": ("market_auto_target_history", "history_id", "1"),
+    "flows": ("market_auto_target_history", "history_id", "1=1"),
     "jobs": ("web_bot_jobs", "job_id", "status IN ('done','failed')"),
 }
 LOG_NAMES = {"events": "시장 사건", "flows": "알고리즘 시장 흐름", "jobs": "봇 작업"}
@@ -2154,7 +2154,7 @@ def admin_log_delete(actor, log, payload):
     table, key, keep = LOG_TABLES[log]
     params = {"now": int(time.time())}
     if payload.get("all") is True:
-        scope = "1"
+        scope = "1=1"
     else:
         ids = payload.get("ids")
         if (not isinstance(ids, list) or not ids or len(ids) > 1000

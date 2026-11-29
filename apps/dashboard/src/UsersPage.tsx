@@ -71,6 +71,7 @@ function UserTab({ ctx, countries, currentUserId, companies }: { ctx: Ctx; count
     setNationality(String(result.user.nationality ?? ""));
     setPassword("");
     setCreditReason("");
+    setRoleReason("");
   }
   const select = (userId: string) => run(() => open(userId), "사용자 정보를 불러오지 못했습니다.");
 
