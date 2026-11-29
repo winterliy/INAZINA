@@ -1,4 +1,5 @@
-/** The documents' simple text format (## headings, - lists, "a | b" tables, paragraphs) as escaped HTML. A "# " line is the page title. */
+/** The documents' simple text format (## headings, ### article headings, - lists, "a | b" tables, paragraphs) as escaped HTML. A "# " line is the page title.
+ *  Statute-style numbering is recognised on paragraph lines: "① ..." (항), "1. ..." (호) and "가. ..." (목) are indented one level deeper each. */
 export const escapeHtml = (text: string): string => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 export function documentTitle(source: string): string {
@@ -30,8 +31,16 @@ export function renderDocumentHtml(source: string): string {
       continue;
     }
     close();
-    out.push(`<p>${escapeHtml(line)}</p>`);
+    out.push(`<p${paragraphClass(line)}>${escapeHtml(line)}</p>`);
   }
   close();
   return out.join("\n");
+}
+
+/** 항 (①), 호 (1.) and 목 (가.) lines of a statute-style text get a class so the page can indent them. */
+export function paragraphClass(line: string): string {
+  if (/^[\u2460-\u2473\u3251-\u325F]/u.test(line)) return ' class="hang"';
+  if (/^\d{1,2}\.\s/.test(line)) return ' class="ho"';
+  if (/^[\uAC00-\uD7A3]\.\s/u.test(line)) return ' class="mok"';
+  return "";
 }

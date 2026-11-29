@@ -44,6 +44,11 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(announcements.compare("## 제1조\n- A\n- B\n", "## 제1조\n- A\n"), [{"section": "제1조", "before": ["B"], "after": []}])
         self.assertEqual(announcements.compare(OLD, OLD), [])
 
+    def test_a_statute_style_text_is_grouped_by_article(self):
+        old = "## 제1장 총칙\n### 제1조(목적)\n① A\n② B\n### 제2조(정의)\n① C\n"
+        new = "## 제1장 총칙\n### 제1조(목적)\n① A\n② B2\n### 제2조(정의)\n① C\n"
+        self.assertEqual(announcements.compare(old, new), [{"section": "제1조(목적)", "before": ["② B"], "after": ["② B2"]}])
+
     def test_a_very_long_line_is_cut(self):
         changes = announcements.compare("## 제1조\n- A\n", "## 제1조\n- " + "가" * 900 + "\n")
         self.assertLessEqual(len(changes[0]["after"][0]), 301)

@@ -20,7 +20,10 @@ STAMPS = ("시행일", "개정", "이전 개정")  # the date lines change with 
 
 # ---- comparison -----------------------------------------------------------------------------------------------------------------
 def _lines(text):
-    """(section, line) for every line that matters: the heading a line sits under, and the line without its "## " or "- " mark."""
+    """(section, line) for every line that matters: the heading a line sits under, and the line without its "## " or "- " mark.
+
+    A statute-style text (### 제5조(제목)) is grouped by article: the article heading is the section, so a changed 항 shows under its 조.
+    """
     out, section = [], "머리말"
     for raw in str(text).replace("\r", "").split("\n"):
         line = raw.strip()
@@ -28,7 +31,10 @@ def _lines(text):
             continue
         if any(line.startswith(stamp + ":") or line.startswith(stamp + "：") for stamp in STAMPS):
             continue
-        if line.startswith("## "):
+        if line.startswith("### "):
+            section = line[4:].strip()
+            out.append((section, section))
+        elif line.startswith("## "):
             section = line[3:].strip()
             out.append((section, section))
         else:
