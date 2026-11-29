@@ -1,3 +1,5 @@
+> **⛔ 개발 중지 (2026-11-29): 워크스페이스(work.inazina.localhost)는 실용성이 없다고 판단해 개발을 중지했다. 코드는 지우지 않고 남겨 두었으며, 새 기능 개발과 유지보수는 하지 않는다.** 이 문서는 당시의 구상과 결정을 기록으로 남긴 것이다.
+
 # work.inazina.localhost — 워크스페이스 플랫폼 구성요소 정리
 
 Google Workspace / Microsoft 365 / NAVER WORKS / Dooray 공통 요소를 모은 목록이다.

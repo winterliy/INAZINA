@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Work accounts from the Mac (the work MySQL must be running):
+# DISCONTINUED (2026-11-29, apps/work/README.md). Work accounts from the Mac (the work MySQL must be running):
 #   tools/work_admin.sh create-admin <id> [name]     the first administrator (asks for the password)
 #   tools/work_admin.sh reset-password <id>          when an administrator forgot theirs
 set -eu

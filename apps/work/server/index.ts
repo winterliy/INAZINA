@@ -12,6 +12,7 @@ const origin = `https://work.${domain}`;
 const routes: Route[] = [...routes1, ...routes2, ...selfRoutes, ...adminAccess.map(([m, re, h]): Route => [m, re, async (ctx) => { if (ctx.member.role !== "admin") throw new HttpError(403, "forbidden"); return h(ctx); }])];
 
 if (!process.env.WORK_DB_PASSWORD) { console.error("WORK_DB_PASSWORD is not set (see .env.example)"); process.exit(1); }
+console.warn("INAZINA Work is DISCONTINUED (2026-11-29): the code is kept, nothing is developed or maintained (apps/work/README.md).");
 await migrate();
 if (!(await one("SELECT 1 FROM members WHERE login_id IS NOT NULL LIMIT 1"))) console.warn("work has no accounts yet: create the first administrator with  npm run admin --workspace @inazina/work -- create-admin <id>");
 if (!(await one("SELECT 1 FROM boards LIMIT 1"))) {

@@ -14,6 +14,7 @@ function Login({ done }: { done: () => void }) {
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   return <main style={{ maxWidth: 420, margin: "8vh auto" }}><div className="card">
     <h2>INAZINA Work</h2>
+    <p className="err">개발이 중지된 서비스입니다(2026-11-29). 코드만 남아 있으며 새 기능과 유지보수는 하지 않습니다.</p>
     <div className="row" style={{ marginBottom: 12 }}>{([["login", "로그인"], ["join", "초대 코드로 가입"], ["apply", "가입 신청"]] as const).map(([k, l]) => <button key={k} className={mode === k ? "" : "ghost"} onClick={() => { setMode(k); setNotice(""); }}>{l}</button>)}</div>
     {notice && <p>{notice}</p>}
     <Field label="아이디"><input value={f.id} onChange={set("id")} autoComplete="username" autoCapitalize="none" /></Field>

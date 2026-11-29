@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Separate MySQL instance for work.inazina.localhost. Own datadir (database/work-mysql), 127.0.0.1:3307 only, no brew service.
+# DISCONTINUED (2026-11-29, apps/work/README.md): kept with the code. Separate MySQL instance for work.inazina.localhost. Own datadir (database/work-mysql), 127.0.0.1:3307 only, no brew service.
 # Usage: tools/work_mysql.sh init|start|stop|status|shell
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

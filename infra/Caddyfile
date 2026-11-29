@@ -113,6 +113,7 @@ wl.localhost {
 	import wl_{$INAZINA_WL:proxy}
 }
 
+# DISCONTINUED (2026-11-29): the work platform is no longer developed; this block is kept with the code (apps/work/README.md). Nothing listens on 4316/4317 unless INAZINA_WORK=on.
 # The work platform has its OWN login (id + password in its own MySQL, nothing shared with the game's single sign-on): every /api/* is the work API.
 work.{$INAZINA_DOMAIN:inazina.localhost} {
 	import common

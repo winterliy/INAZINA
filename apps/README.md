@@ -8,6 +8,7 @@ workspace. The API starts the private Python data service automatically:
 - API: `http://127.0.0.1:4312/api/health`
 - Official site: published on GitHub Pages (`https://winterliy.github.io/INAZINA/`), a static display-only site (see `docs/github-pages.md`); nothing runs on 4314 locally (`npm run dev:site` only to preview). The documents are `apps/site/public/links/*.txt`.
 - Wide-Learning viewer: `http://127.0.0.1:4315` — reads `docs/wide-learning` read-only (rules, status, CThread↔GThread chat); `npm run test:wl` tests its parser
+- Workspace (`apps/work`, work.inazina.localhost): **개발 중지(2026-11-29)**. 코드만 남겨 둔 상태이며 기본으로 시작하지 않는다. 자세한 것은 `apps/work/README.md`
 - Private Python data service: `127.0.0.1:4313` (API-managed; not exposed to the browser)
 
 Ports 4312 and 4313 have no pages and no login of their own: opened in a browser they show the JSON

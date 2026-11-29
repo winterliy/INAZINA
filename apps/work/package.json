@@ -2,6 +2,7 @@
   "name": "@inazina/work",
   "private": true,
   "version": "0.1.0",
+  "description": "DISCONTINUED (2026-11-29): workspace platform, code kept only. See README.md",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4316 --strictPort",

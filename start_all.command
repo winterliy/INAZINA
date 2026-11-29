@@ -146,11 +146,12 @@ export INAZINA_FRONTEND="$FRONTEND"
 # A document saved in the console (or swapped in on its effective date) is committed and pushed by tools/publish_documents.py, so the public site follows.
 export INAZINA_PUBLISH_DOCUMENTS="${INAZINA_PUBLISH_DOCUMENTS:-1}"
 start api npm run start --workspace @inazina/api
-# The work platform (work.<domain>) is OFF by default (under development). INAZINA_WORK=on starts its own MySQL (tools/work_mysql.sh init once),
+# The work platform (work.<domain>) is DISCONTINUED (2026-11-29, apps/work/README.md): OFF by default, kept only as code. INAZINA_WORK=on starts its own MySQL (tools/work_mysql.sh init once),
 # then its API (creates/updates the tables) and screen.
 if [[ "${INAZINA_WORK:-off}" != "on" ]]; then
   :
 elif [[ -d "$ROOT/database/work-mysql/data" && -n "${WORK_DB_PASSWORD:-}" ]]; then
+  print -u2 "주의: 워크스페이스(work)는 개발이 중지된 서비스입니다(apps/work/README.md). INAZINA_WORK=on 이라 시작합니다."
   # Only a MySQL this run starts is stopped on exit; one that was already running (started by hand) is left alone.
   if "$ROOT/tools/work_mysql.sh" status >/dev/null 2>&1; then
     print "work MySQL이 이미 실행 중이라 그대로 두고, 종료할 때도 끄지 않습니다."
