@@ -124,7 +124,7 @@ export function CasinoPage({ kit, cash, homeCurrency, homeDigits, accounts }: Se
           <b>{{ idle: "BET", win: "WIN", lose: "LOSE", error: "!" }[outcome]}</b>
           {spin && <small>{spin.message}</small>}
         </div>
-        <div className="casino-bet"><span>베팅 금액</span><b>{won(bet)} <small>{homeCurrency}</small></b></div>
+        <label className="casino-bet"><span>베팅 금액</span><b><input inputMode="numeric" placeholder="0" value={exactMoney(bet) === "0" ? "" : exactMoney(bet).replace(/\B(?=(\d{3})+(?!\d))/g, ",")} onChange={(event) => setBet(event.target.value.replace(/\D/g, "").replace(/^0+/, "").slice(0, 24) || "0")} /> <small>{homeCurrency}</small></b></label>
         <div className="casino-chips">{CHIPS.map((chip) => <button type="button" key={chip} className="chip" onClick={() => setBet(moneyAdd(bet, chip))}>{chip >= 10_000 ? `${chip / 10_000}만` : `${chip / 1000}천`}</button>)}<button type="button" className="chip all" onClick={() => setBet(exactMoney(balance).split(".")[0])}>올인</button><button type="button" className="chip clear" onClick={() => setBet(0)}>초기화</button></div>
         <button type="button" className="casino-play" disabled={kit.busy || moneyCompare(bet, 0) <= 0 || moneyCompare(bet, balance) > 0} onClick={() => void play()}>{kit.busy ? "결과 확인 중…" : "베팅하기"}</button>
         {moneyCompare(bet, balance) > 0 && <p className="casino-warn">보유 금액보다 많이 걸 수 없습니다.</p>}

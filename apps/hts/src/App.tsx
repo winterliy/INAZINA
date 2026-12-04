@@ -12,7 +12,6 @@ import type { Tool } from "./PriceChart";
 import type { Order } from "./types";
 import { confirmDialog } from "../../shared/dialogs";
 import { legacyCommandPath, servicePath } from "./services/paths";
-import { SERVICES } from "./services/ServiceKit";
 import { Backdrop } from "./Backdrop";
 import { HeatmapPage } from "./HeatmapPage";
 import { PortfolioPage } from "./PortfolioPage";
@@ -32,7 +31,7 @@ import { OrdersPanel } from "./OrdersPanel";
 import { QuoteStrip } from "./QuoteStrip";
 import { TopSearch } from "./TopSearch";
 import { WalletTile } from "./WalletTile";
-import { GUEST_USER, ORDER_TYPES, ROLE_LABEL, WATCH_KEY, USER_KEY, WarningBadge, boardUrl, cachedUser, errorText, money, type Lock, type Notice } from "./appShared";
+import { GUEST_USER, ORDER_TYPES, ROLE_LABEL, WATCH_KEY, USER_KEY, WarningBadge, cachedUser, errorText, money, type Lock, type Notice } from "./appShared";
 import { useAccountData } from "./useAccountData";
 import { useAccountSettings } from "./useAccountSettings";
 import { useDrActions } from "./useDrActions";
@@ -241,7 +240,6 @@ export default function App() {
   const topbar = (here: "home" | "account" | "services") => <><header className="hts-topbar">
     <a className="brand" href="/" aria-label="나루 홈"><Logo className="brand-logo" /></a>
     <TopSearch state={searchState} selectedCode={selectedCode} homeCurrency={homeCurrency} onChoose={chooseInstrument} onExchangeSelect={setHeatmapExchangeOverride} />
-    <nav className="top-nav" aria-label="서비스">{SERVICES.slice(0, 4).map((item) => <a key={item.path} href={item.path} aria-current={here === "services" && location.pathname.startsWith(item.path) ? "page" : undefined}>{item.label}</a>)}<a href={boardUrl()}>게시판</a></nav>
     <div className="top-actions">
       {here === "home" && <span className={`connection ${health === "연결됨" ? "ok" : health === "확인 중" ? "pending" : "bad"}`} role="img" aria-label={`API ${health}`} title={`API ${health}`}><i /></span>}
       {guest ? <button type="button" className="icon-button" onClick={requireLogin}>로그인</button> : <>
