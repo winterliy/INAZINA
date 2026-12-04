@@ -1978,6 +1978,8 @@ class BankManager:
         with self.db.atomic(("users", "accounts", "product", "tax")) as conn:
             notices = [{"kind": "overdraft", **item} for item in overdraft.process(conn, now)]
             notices += [{"kind": "irp_credit", **item} for item in settle_irp_tax_credits(conn, now)]
+            from managers.tax_engine import settle_past_years
+            notices += [{"kind": "tax_refund", **item} for item in settle_past_years(conn, now)]
         return notices
 
     def refresh_credit_scores(self, now=None):

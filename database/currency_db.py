@@ -209,6 +209,20 @@ class CurrencyDB(DBManager):
             updated_by TEXT NOT NULL,
             updated_epoch REAL NOT NULL,
             PRIMARY KEY(nationality,income_source))''')
+        # Rate schedules and the yearly accumulation behind them (managers/tax_engine.py). Amounts are exact text.
+        self.execute('''CREATE TABLE IF NOT EXISTS tax_rate_versions (
+            version_id INTEGER PRIMARY KEY AUTOINCREMENT, nationality TEXT NOT NULL, source TEXT NOT NULL,
+            method TEXT NOT NULL CHECK(method IN ('flat','progressive')), brackets TEXT NOT NULL,
+            netting INTEGER NOT NULL DEFAULT 0, carry_years INTEGER NOT NULL DEFAULT 0,
+            effective_epoch REAL NOT NULL, created_by TEXT NOT NULL, created_epoch REAL NOT NULL)''')
+        self.execute('''CREATE TABLE IF NOT EXISTS tax_income_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL, source TEXT NOT NULL,
+            tax_group TEXT NOT NULL, tax_year INTEGER NOT NULL, amount TEXT NOT NULL, tax TEXT NOT NULL,
+            base TEXT NOT NULL, recorded_epoch REAL NOT NULL)''')
+        self.execute('CREATE INDEX IF NOT EXISTS idx_tax_income_events_user ON tax_income_events(user_id,tax_group,tax_year)')
+        self.execute('''CREATE TABLE IF NOT EXISTS tax_year_settlements (
+            user_id TEXT NOT NULL, tax_group TEXT NOT NULL, tax_year INTEGER NOT NULL, refund TEXT NOT NULL,
+            settled_epoch REAL NOT NULL, PRIMARY KEY(user_id,tax_group,tax_year))''')
         self.execute("""CREATE TABLE IF NOT EXISTS guild_countries (
             guild_id TEXT PRIMARY KEY,
             nationality TEXT NOT NULL REFERENCES country_currencies(nationality)
