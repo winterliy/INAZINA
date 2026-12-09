@@ -19,6 +19,8 @@ GROUPS = {
     'futures_realized_gain': ('futures', 5), 'gambling_winnings': ('gambling', 0),
 }
 DEFAULT = '*'
+# Corrections written before the accumulation existed never entered it (UTC text, like tax_transactions.created_at).
+REVERSALS_SINCE = '2026-12-04 00:00:00'
 
 
 class Assessment(NamedTuple):
@@ -156,6 +158,36 @@ def _carried_loss(years, year, carry_years):
     return sum((item[1] for item in open_losses if year - item[0] <= carry_years), Decimal(0))
 
 
+def _apply_reversals(conn, user_id, source):
+    """Take cancelled income out of the year. A cancellation is a negative ``<source>_reversal:...`` row in
+    tax_transactions; a marker row per transaction makes sure each is taken out once."""
+    from managers.currency_manager import CurrencyManager
+    rows = conn.execute(
+        'SELECT transaction_id,gross_amount,tax_amount,currency_code,created_at FROM tax_transactions '
+        'WHERE user_id=? AND source LIKE ? AND gross_amount<0 AND created_at>=?',
+        (str(user_id), f'{source}_reversal%', REVERSALS_SINCE)).fetchall()
+    for row in rows:
+        marker = f"reversal#{row['transaction_id']}"
+        if conn.execute('SELECT 1 FROM tax_income_events WHERE user_id=? AND source=?', (str(user_id), marker)).fetchone():
+            continue
+        when = datetime.strptime(str(row['created_at'])[:19], '%Y-%m-%d %H:%M:%S').replace(tzinfo=timezone.utc)
+        year = when.astimezone(KST).year
+        main = conn.execute('SELECT event_id,amount,tax,base FROM tax_income_events WHERE user_id=? AND tax_group=? '
+                            'AND tax_year=? AND source=?', (str(user_id), source, year, source)).fetchone()
+        if not main:
+            continue
+        gross, tax = _number(row['gross_amount']), _number(row['tax_amount'])
+        home = CurrencyManager.home(conn, user_id)
+        if row['currency_code'] and row['currency_code'] != home:
+            quote = CurrencyManager.quote(conn, row['currency_code'], home)
+            gross, tax = (v * quote.numerator / quote.denominator for v in (gross, tax))
+        conn.execute('UPDATE tax_income_events SET amount=?,tax=?,base=? WHERE event_id=?',
+                     (str(max(Decimal(0), _number(main['amount']) + gross)), str(max(Decimal(0), _number(main['tax']) + tax)),
+                      str(max(Decimal(0), _number(main['base']) + gross)), main['event_id']))
+        conn.execute('INSERT INTO tax_income_events(user_id,source,tax_group,tax_year,amount,tax,base,recorded_epoch) '
+                     "VALUES (?,?,?,?,'0','0','0',0)", (str(user_id), marker, source, year))
+
+
 def assess(conn, user_id, source, amount, *, currency=None, now=None, record=True, rate_override=None):
     """Tax of one gain (``amount`` > 0) or loss (< 0) of ``user_id``.
 
@@ -181,6 +213,8 @@ def assess(conn, user_id, source, amount, *, currency=None, now=None, record=Tru
         quote = CurrencyManager.quote(conn, income, home)
         value = amount * quote.numerator / quote.denominator
     group = GROUPS[source][0] if schedule['netting'] and source in GROUPS else source
+    if record and group == source:
+        _apply_reversals(conn, user_id, source)
     year = datetime.fromtimestamp(now, KST).year
     years = _events(conn, user_id, group)
     net, _paid, peak = years.get(year, (Decimal(0), Decimal(0), Decimal(0)))
@@ -199,9 +233,17 @@ def assess(conn, user_id, source, amount, *, currency=None, now=None, record=Tru
     tax = (max(amount, Decimal(0)) * percent / 100).quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_UP)
     if record and counted and user:
         recorded = due.quantize(Decimal('0.000001'), rounding=ROUND_HALF_UP)
-        conn.execute('INSERT INTO tax_income_events(user_id,source,tax_group,tax_year,amount,tax,base,recorded_epoch) '
-                     'VALUES (?,?,?,?,?,?,?,?)', (str(user_id), source, group, year, str(counted), str(recorded),
-                                                  str(max(after, peak)), now))
+        # One running row per (user, group, year, source): interest is paid far too often to keep every event.
+        row = conn.execute('SELECT event_id,amount,tax FROM tax_income_events WHERE user_id=? AND tax_group=? '
+                           'AND tax_year=? AND source=?', (str(user_id), group, year, source)).fetchone()
+        if row:
+            conn.execute('UPDATE tax_income_events SET amount=?,tax=?,base=?,recorded_epoch=? WHERE event_id=?',
+                         (str(_number(row['amount']) + counted), str(_number(row['tax']) + recorded),
+                          str(max(after, peak)), now, row['event_id']))
+        else:
+            conn.execute('INSERT INTO tax_income_events(user_id,source,tax_group,tax_year,amount,tax,base,recorded_epoch) '
+                         'VALUES (?,?,?,?,?,?,?,?)', (str(user_id), source, group, year, str(counted), str(recorded),
+                                                      str(max(after, peak)), now))
     return Assessment(tax, percent, after, schedule)
 
 
@@ -230,7 +272,7 @@ def settle_past_years(conn, now=None):
         years = _events(conn, user_id, group)
         _net, paid, peak = years[year]
         source = conn.execute('SELECT source FROM tax_income_events WHERE user_id=? AND tax_group=? AND tax_year=? '
-                              'ORDER BY event_id DESC LIMIT 1', (user_id, group, year)).fetchone()[0]
+                              'ORDER BY recorded_epoch DESC LIMIT 1', (user_id, group, year)).fetchone()[0]
         user = conn.execute('SELECT nationality FROM users WHERE user_id=?', (user_id,)).fetchone()
         refund = Decimal(0)
         if user and paid > 0:

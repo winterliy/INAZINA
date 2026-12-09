@@ -184,7 +184,7 @@ class ForeignSecuritiesManager:
                     from managers.asset_cost_manager import AssetCostManager
                     cost_minor = AssetCostManager.sale_cost_minor(conn, position['holding_id'], take)
                     cost_total_minor += cost_minor
-                    gain_minor += max(0, price_minor * take - cost_minor)
+                    gain_minor += price_minor * take - cost_minor
                     if take==position['quantity']:
                         conn.execute('DELETE FROM user_assets WHERE holding_id=?',(position['holding_id'],))
                     else:
@@ -194,7 +194,7 @@ class ForeignSecuritiesManager:
                         break
                 if left:
                     raise ValueError('매도 예약 수량과 보유 수량이 달라 체결을 취소했습니다.')
-                gain = from_minor_units(AssetCostManager.rounded_minor(gain_minor), places)
+                gain = from_minor_units((-1 if gain_minor < 0 else 1) * AssetCostManager.rounded_minor(abs(gain_minor)), places)
                 tax=self.users._tax(conn,sell['user_id'],'foreign_security_sale_gain',gain,
                                     currency=currency)
                 tax_minor=to_minor_units(tax, places)

@@ -769,7 +769,7 @@ class OrderBookManager:
                 ExactDecimal(execution_price), now,
             )
             gross_minor = execution_minor * int(quantity)
-            taxable_gain_minor = max(0, gross_minor - basis_minor)
+            taxable_gain_minor = gross_minor - basis_minor  # a loss is netted by the tax engine
             tax = self.user_manager._tax(
                 conn, seller_id, "bond_sale_gain",
                 from_minor_units(taxable_gain_minor, places), currency=currency,
@@ -822,7 +822,7 @@ class OrderBookManager:
             average_cost_minor = (int(position["average_cost_minor_units"] or 0)
                                   if "average_cost_minor_units" in position.keys()
                                   else to_minor_units(position["average_cost"] or 0, places))
-            taxable_gain_minor += max(0, execution_minor - average_cost_minor) * take
+            taxable_gain_minor += (execution_minor - average_cost_minor) * take
             cost_total_minor += average_cost_minor * take
             sold.append((position, take))
             left -= take

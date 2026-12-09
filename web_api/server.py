@@ -1972,12 +1972,12 @@ def _instrument_category(code, item, allow_option=False):
     if source == "investment":
         if item.get("type") == "corporate_bond":
             from managers.admin_control_manager import BOND_FEATURES
+            from managers.bond_variants import category_of
             with connect_readonly() as connection:
                 row = connection.execute(
-                    "SELECT bond_feature FROM investment WHERE product_code=?", (code,)
+                    "SELECT bond_feature,bond_variant FROM investment WHERE product_code=?", (code,)
                 ).fetchone()
-            feature = (row[0] if row else None) or "plain"
-            return next((k for k, v in BOND_FEATURES.items() if v == feature), "corporatebond")
+            return category_of(row[0] if row else None, row[1] if row else None, BOND_FEATURES)
         return {
             "mutual_fund": "fund", "index_fund": "indexfund", "stock_future": "future",
             "commodity_spot": "commodity", "etf": "etf", "etn": "etn", "els": "els",
@@ -2878,6 +2878,9 @@ PRODUCT_KINDS = {
     "warrantbond": ("신주인수권부사채 (BW)", "market", "warrantbond"),
     "abs": ("자산유동화증권 (ABS)", "market", "abs"), "mbs": ("주택저당증권 (MBS)", "market", "mbs"),
     "abcp": ("자산유동화기업어음 (ABCP)", "market", "abcp"),
+    "cp": ("기업어음 (CP)", "market", "cp"), "st": ("전자단기사채 (ST)", "market", "st"),
+    "cd": ("양도성예금증서 (CD)", "market", "cd"), "issuednote": ("발행어음", "market", "issuednote"),
+    "zerocoupon": ("할인채 (제로쿠폰)", "market", "zerocoupon"),
     "cma": ("CMA", "finance", "cma"), "ima": ("IMA (종합투자계좌)", "finance", "ima"),
     "wrap": ("랩어카운트", "finance", "wrap"),
 }
@@ -2889,7 +2892,7 @@ SAVING_FIELDS = ("name", "account_kind", "quote_currency", "interest_rate", "dep
                  "kind_terms", "transaction_policy")
 PRODUCT_PROTECTED = {"created_at", "created_epoch", "sold_amount", "writer_id", "contract_id",
                      "issued_contracts", "status", "product_type", "outstanding_contracts",
-                     "collateral_account", "settled_epoch", "max_shareholder_id"}
+                     "collateral_account", "settled_epoch", "max_shareholder_id", "bond_variant"}
 
 
 def _profile_category(profile):
@@ -2957,8 +2960,8 @@ def _product_kind(source, row):
         return "stock"
     if source == "investment":
         if row.get("product_type") == "corporate_bond":
-            feature = row.get("bond_feature") or "plain"
-            return next((kind for kind, value in BOND_FEATURES.items() if value == feature), "corporatebond")
+            from managers.bond_variants import category_of
+            return category_of(row.get("bond_feature"), row.get("bond_variant"), BOND_FEATURES)
         return next((kind for kind, value in KINDS.items() if value == row.get("product_type")), None)
     if source == "saving":
         kind = row.get("product_kind") or "saving"

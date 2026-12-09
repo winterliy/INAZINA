@@ -297,24 +297,14 @@ class UserManager:
         tax_currency = str(currency or home).upper()
         from functions.money import currency_precision, round_currency, to_minor_units
         places = currency_precision(conn, tax_currency)
-        gross = max(0, round_currency(conn, gross_amount, tax_currency))
-        if gross == 0:
+        from managers.tax_engine import assess
+        gross = round_currency(conn, gross_amount, tax_currency)
+        if gross <= 0:
+            if gross < 0:  # A loss withholds nothing; it is netted against the year's gains.
+                assess(conn, user_id, source, gross, currency=tax_currency)
             return 0
-        source_class = str(source or '').split(':', 1)[0].strip().lower()
-        row = conn.execute("SELECT COALESCE((SELECT r.tax_percent FROM country_tax_rules r "
-                           "WHERE r.nationality=u.nationality AND r.income_source=?),c.tax_percent) tax_percent "
-                           "FROM users u "
-                           "LEFT JOIN country_currencies c ON c.nationality=u.nationality "
-                           "WHERE u.user_id=?", (source_class,str(user_id))).fetchone()
-        fallback = conn.execute("SELECT value FROM settings WHERE key='tax_percent'").fetchone()
-        try:
-            rate = ExactDecimal(row["tax_percent"] if row and row["tax_percent"] is not None
-                         else fallback["value"] if fallback else 3.0)
-        except (TypeError, ValueError):
-            rate = 3.0
-        if not 0 <= rate <= 100:
-            rate = 3.0
-        tax_amount = calculate_income_tax(gross, rate / 100.0, places)
+        rate = assess(conn, user_id, source, gross, currency=tax_currency).percent
+        tax_amount = calculate_income_tax(gross, rate / 100, places)
         tax_amount = round_currency(conn, tax_amount, tax_currency)
         net_income = max(0, round_currency(conn, gross - tax_amount, tax_currency))
         treasury_id = None
@@ -743,6 +733,7 @@ class UserManager:
                     )
                     if treasury.rowcount != 1:
                         raise RuntimeError("국고 계정을 찾을 수 없어 도박 처리를 취소했습니다.")
+                    self._tax(conn, str(user_id), "gambling_winnings", -amount)
                     tax = 0
             if won:
                 net_payout = max(0, payout_before_tax - tax)

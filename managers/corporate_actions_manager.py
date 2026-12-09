@@ -240,23 +240,15 @@ class CorporateActionsManager:
         ).fetchone()
         jurisdiction = (dr_context['underlying_nationality'] if dr_context
                         else str(tax_row['nationality'] if tax_row and tax_row['nationality'] else '낙원'))
-        if dr_context:
-            tax_rate = Decimal(dr_context['tax_rate_percent'])
+        if dr_context and dr_context['rule_id'] is not None:
+            tax_rate = Decimal(dr_context['tax_rate_percent'])  # a treaty rule fixes the rate
         else:
-            configured = conn.execute(
-                "SELECT COALESCE((SELECT tax_percent FROM country_tax_rules "
-                "WHERE nationality=? AND income_source=?),c.tax_percent) rate "
-                "FROM country_currencies c WHERE c.nationality=?",
-                (jurisdiction, f'{kind}_dividend', jurisdiction),
-            ).fetchone()
-            fallback = conn.execute("SELECT value FROM settings WHERE key='tax_percent'").fetchone()
-            try:
-                tax_rate = Decimal(str(configured['rate'] if configured and configured['rate'] is not None
-                                       else fallback['value'] if fallback else '3'))
-            except Exception:
-                tax_rate = Decimal('3')
-            if not tax_rate.is_finite() or tax_rate < 0 or tax_rate > 100:
-                tax_rate = Decimal('3')
+            from managers.tax_engine import assess
+            tax_rate = Decimal(str(assess(conn, user, f'{kind}_dividend', amount_decimal,
+                                          currency=currency).percent)).quantize(Decimal('1.0000000000'))
+            tax_rate = Decimal(format(tax_rate.normalize(), 'f'))
+            if dr_context:
+                dr_context['tax_rate_percent'] = str(tax_rate)
         from functions.money import currency_precision
         places = currency_precision(conn, currency)
         tax_major = (amount_decimal * tax_rate / Decimal(100)).quantize(

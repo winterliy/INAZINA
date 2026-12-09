@@ -106,11 +106,11 @@ class FractionalTradingManager:
             if exact:
                 quantity = Fraction(take, QUANTITY_SCALE)
                 cost_units = AssetCostManager.sale_cost_minor(conn, row['holding_id'], AssetCostManager.decimal_minor(quantity))
-                gain += max(Fraction(0), price_units * quantity - cost_units) * (SCALE // (10 ** places))
+                gain += (price_units * quantity - cost_units) * (SCALE // (10 ** places))
                 cost_minor += cost_units
             else:
                 cost_units = int(row['average_cost_minor_units'] or 0)
-                gain += max(0, price_units-cost_units) * take * (SCALE // QUANTITY_SCALE // (10 ** places))
+                gain += (price_units-cost_units) * take * (SCALE // QUANTITY_SCALE // (10 ** places))
                 cost_minor += Fraction(cost_units * take, QUANTITY_SCALE)
             if take == held:
                 conn.execute('DELETE FROM user_assets WHERE holding_id=?', (row['holding_id'],))
@@ -129,7 +129,7 @@ class FractionalTradingManager:
         quantum = self._quantum(conn, currency)
         rate = CurrencyManager.rate_fraction(conn, currency)
         taxable = min(gain, gross) * rate / SCALE
-        taxable_nwx = taxable.numerator // taxable.denominator
+        taxable_nwx = int(taxable)  # toward zero for gains and losses alike
         tax = self.users._tax(conn, str(user), 'fractional_sale_gain', taxable_nwx,
                               currency=base_currency_code(conn))
         tax_local = Fraction(tax*SCALE, 1) / rate

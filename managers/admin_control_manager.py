@@ -3,6 +3,7 @@ from functions.exact_money import ExactDecimal
 from functions.amount_limits import MAX_NATIVE
 from functions.money import base_currency_code
 from managers.deposit_accounts import ACCOUNT_KINDS, INSTALLMENT_KINDS, KIND_TERMS, default_account_kind
+from managers import bond_variants
 import json
 import math
 import time
@@ -85,6 +86,20 @@ EXAMPLES = {
             'observation_days':[30,60,90],'redemption_levels':[90,85,80],
             'maturity_level':75,'knock_in_level':60,'subscription_days':1,'exchange_id':'INZ'},
 }
+
+# Short-term and discount variants (CP, ST, CD, issued note, zero-coupon) are plain corporate bonds told apart by
+# ``bond_variant`` (see managers/bond_variants.py).
+for _variant in bond_variants.VARIANTS:
+    ENTITIES[_variant] = ('investment', 'product_code', 'unit_price', 'total_supply')
+    KINDS[_variant] = 'corporate_bond'
+    BOND_FEATURES[_variant] = 'plain'
+EXAMPLES.update({
+    'cp': {'exchange_id':'BOND','issuer_code':'INZST001','face_value':1000,'annual_rate':3.5,'maturity_days':90},
+    'st': {'exchange_id':'BOND','issuer_code':'INZST001','face_value':1000,'annual_rate':3.3,'maturity_days':30},
+    'cd': {'exchange_id':'BOND','issuer_code':'INZST001','face_value':1000,'annual_rate':3.0,'maturity_days':91},
+    'issuednote': {'exchange_id':'BOND','issuer_code':'INZST001','face_value':1000,'annual_rate':3.2,'maturity_days':90},
+    'zerocoupon': {'exchange_id':'BOND','issuer_code':'INZST001','face_value':1000,'annual_rate':0,'maturity_days':365},
+})
 
 class AdminControlManager:
     def __init__(self,bot):
@@ -169,7 +184,9 @@ class AdminControlManager:
                     raise ValueError("이 카테고리의 상품 코드가 아닙니다.")
             if category in KINDS and existing and existing['product_type']!=KINDS[category]:
                 raise ValueError("이 카테고리의 상품 코드가 아닙니다.")
-            if category in BOND_FEATURES and existing and (existing['bond_feature'] or 'plain') != BOND_FEATURES[category]:
+            if category in BOND_FEATURES and existing and (
+                    (existing['bond_feature'] or 'plain') != BOND_FEATURES[category]
+                    or (existing['bond_variant'] or None) != bond_variants.variant_of(category)):
                 raise ValueError("이 카테고리의 상품 코드가 아닙니다.")
             if operation == 'terminate':
                 if category != 'dr' or not existing:
@@ -314,6 +331,7 @@ class AdminControlManager:
                         values['account_kind'] = default_account_kind(values['product_kind'], values.get('maturity_days'))
                 if category in BOND_FEATURES:
                     values['bond_feature'] = BOND_FEATURES[category]
+                    values['bond_variant'] = bond_variants.variant_of(category)
                 if 'name' in columns and not values.get('name'):
                     raise ValueError("상품 이름을 입력해주세요.")
                 if price_key and not values.get(price_key):
@@ -854,8 +872,7 @@ class AdminControlManager:
             raise ValueError('전환사채는 전환가격(conversion_price)이 필요합니다.')
         if category == 'warrantbond' and int(merged.get('warrant_exercise_price') or 0) <= 0:
             raise ValueError('신주인수권부사채는 행사가격(warrant_exercise_price)이 필요합니다.')
-        if category == 'abcp' and int(merged.get('maturity_days') or 0) > 365:
-            raise ValueError('ABCP(자산유동화기업어음)는 만기 365일 이하 단기물입니다.')
+        bond_variants.validate(conn, category, merged)
         if category in {'abs', 'mbs', 'abcp'} and not str(merged.get('collateral_note') or '').strip():
             raise ValueError('자산유동화증권은 기초자산 풀 설명(collateral_note)이 필요합니다.')
         if 'account_kind' in extra:

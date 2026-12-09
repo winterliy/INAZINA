@@ -2032,6 +2032,10 @@ class CurrencyDB(DBManager):
                 reason TEXT NOT NULL, PRIMARY KEY(source_table,amount_field))""")
             exemptions = (
                 ("saving", "collateral_discount_max", "담보 할인 비율"),
+                ("tax_income_events", "amount", "자국 통화 연간 누적 소득(과세 계산 기준, 지급 원장은 tax_transactions)"),
+                ("tax_income_events", "tax", "자국 통화 연간 누적 산출세액(지급 원장은 tax_transactions)"),
+                ("tax_income_events", "tax_year", "과세 연도"),
+                ("tax_year_settlements", "tax_year", "과세 연도"),
                 ("liability", "collateral_discount_max", "담보 할인 비율"),
                 ("market_exchanges", "index_value", "통화 금액이 아닌 지수 포인트"),
                 ("market_exchange_indices", "index_value", "통화 금액이 아닌 지수 포인트"),
@@ -2039,6 +2043,7 @@ class CurrencyDB(DBManager):
                 ("leveraged_etf_state", "base_index_value", "통화 금액이 아닌 기초 지수 포인트"),
                 ("users", "income_stability", "소득 안정성 점수"),
                 ("credit_score_policy", "value", "신용점수 정책값"),
+                ("product_rule_policy", "value", "상품 규제 설정값(만기 일수·한도 배수)이며 금액이 아님"),
                 ("board_post_reactions", "value", "게시글 반응 값(+1/-1)이며 금액이 아님"),
                 ("board_comment_reactions", "value", "댓글 반응 값(+1/-1)이며 금액이 아님"),
                 ("board_news", "target_price", "게시판 뉴스 요청의 목표가. 사건으로 등록될 때 관리자 검증을 거쳐 market_event_targets에서 금액으로 등록되며 원장에 직접 쓰이지 않음"),

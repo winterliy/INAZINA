@@ -9,6 +9,7 @@ import secrets
 from decimal import Decimal, ROUND_HALF_UP
 from database.db_manager import DBManager
 from managers.admin_control_manager import ENTITIES, KINDS, BOND_FEATURES, SAVING_KINDS
+from managers import bond_variants
 from managers.currency_exchange_manager import SCALE, MAX_UNITS, display_units
 from managers.rate_manager import RateManager
 from functions.money import parse_currency_money
@@ -113,6 +114,13 @@ for _kind,_fields in OPTIONAL_ARGS.items():
     if _kind == 'dr':
         continue
     CREATE_ARGS[_kind]+= _fields
+# CP, ST, CD, issued note and zero-coupon take the plain corporate-bond terms (managers/bond_variants.py).
+TYPES.update({'cp':'cp','CP':'cp','기업어음':'cp','st':'st','ST':'st','전자단기사채':'st',
+              'cd':'cd','CD':'cd','양도성예금증서':'cd','issuednote':'issuednote','발행어음':'issuednote',
+              'zerocoupon':'zerocoupon','할인채':'zerocoupon','제로쿠폰':'zerocoupon','제로쿠폰채':'zerocoupon'})
+for _kind in bond_variants.VARIANTS:
+    CREATE_ARGS[_kind] = CREATE_ARGS['corporatebond']
+KIND_NAMES = ', '.join(CREATE_ARGS)
 TEXT_ARGS = {'name','industry','exchange_id','underlying_exchange_id','underlying_code','issuer_code',
              'issuer','type','option_type','asset_code','nationality','currency_code','parent_company_code',
              'fund_category','receipt_type','depositary_bank','custodian','home_exchange_id'}
@@ -195,7 +203,7 @@ class AdminCommandsManager:
         if row:
             category=next((k for k,v in KINDS.items() if v==row['product_type']),None)
             if row['product_type']=='corporate_bond':
-                category=next(k for k,v in BOND_FEATURES.items() if v==(row['bond_feature'] or 'plain'))
+                category=bond_variants.category_of(row['bond_feature'],row['bond_variant'],BOND_FEATURES)
             if not category:
                 raise ValueError('이 투자상품 유형은 통합 상품 관리에서 지원하지 않습니다.')
             matches.append((category,dict(row)))
@@ -618,12 +626,12 @@ class AdminCommandsManager:
     def create(self,actor,raw,operation='create'):
         parts=raw.split(maxsplit=2)
         if len(parts)<2:
-            raise ValueError('$상품생성 '+USAGE['상품생성']+' · 상품종류: stock, saving, cma, ima, wrap, loan, asset, etf, etn, future, corporatebond, convertiblebond, warrantbond, abs, mbs, abcp, fund, indexfund, commodity, bond, option, currency, currencyproduct, els')
+            raise ValueError('$상품생성 '+USAGE['상품생성']+' · 상품종류: '+KIND_NAMES)
         code,kind=parts[:2]
         category=TYPES.get(kind,TYPES.get(kind.lower()))
         profile=product_profile(kind)
         if category is None:
-            raise ValueError('상품종류: stock, saving, cma, ima, wrap, loan, asset, etf, etn, future, corporatebond, convertiblebond, warrantbond, abs, mbs, abcp, fund, indexfund, commodity, bond, option, currency, currencyproduct, els')
+            raise ValueError('상품종류: '+KIND_NAMES)
         if len(parts)!=3:raise ValueError('사용법: '+creation_usage(kind,'상품수정' if operation=='edit' else '상품생성'))
         tail=parts[2]
         # Existing structured invocations remain compatible; the documented interface is positional.

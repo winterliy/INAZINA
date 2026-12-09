@@ -1077,7 +1077,7 @@ class OptionManager:
                                     conn, contract["contract_id"], exercised
                                 )
                                 basis_gain = sum(
-                                    max(0, strike - basis) * lot_quantity
+                                    (strike - basis) * lot_quantity
                                     for lot_quantity, basis in delivered_lots
                                 )
                                 tax = self.user_manager._tax(
@@ -1101,7 +1101,7 @@ class OptionManager:
                                     conn, contract["contract_id"], collateral_payment
                                 )
                                 taxable_gain = sum(
-                                    max(0, strike - basis) * lot_quantity
+                                    (strike - basis) * lot_quantity
                                     for lot_quantity, basis, _account in lots
                                 )
                                 tax = self.user_manager._tax(

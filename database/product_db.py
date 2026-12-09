@@ -3,6 +3,17 @@ import sqlite3
 from .db_manager import DBManager
 from .fractional import initialize_fractional
 
+# (key, value, description). Approximate real-world levels; the basis is in docs/product-defaults.md.
+PRODUCT_RULE_DEFAULTS = (
+    ("abcp.max_maturity_days", 365, "ABCP 최대 만기(일)"),
+    ("cp.max_maturity_days", 365, "기업어음 최대 만기(일)"),
+    ("st.max_maturity_days", 365, "전자단기사채 최대 만기(일)"),
+    ("cd.min_maturity_days", 30, "양도성예금증서 최소 만기(일)"),
+    ("cd.max_maturity_days", 365, "양도성예금증서 최대 만기(일)"),
+    ("issuednote.max_maturity_days", 365, "발행어음 최대 만기(일)"),
+    ("issuednote.limit_equity_multiple", 2.0, "발행어음 발행 한도(발행사 자본 대비 배수, 0이면 한도 없음)"),
+)
+
 class ProductDB(DBManager):
     def __init__(self):
         super().__init__("product")
@@ -145,11 +156,23 @@ class ProductDB(DBManager):
             "conversion_price": "INTEGER NOT NULL DEFAULT 0 CHECK(conversion_price >= 0)",
             "warrant_exercise_price": "INTEGER NOT NULL DEFAULT 0 CHECK(warrant_exercise_price >= 0)",
             "collateral_note": "TEXT",
+            # Short-term and discount variants of the plain corporate bond (CP, ST, CD, issued note,
+            # zero-coupon). Unconstrained on purpose: the PostgreSQL sync never rewrites an existing CHECK.
+            "bond_variant": "TEXT",
         }
         for column, declaration in extra_columns.items():
             if column not in investment_columns:
                 self.execute(f"ALTER TABLE investment ADD COLUMN {column} {declaration}")
         self.initialize_dividend_activation("investment", "product_code")
+        # Operator-editable regulatory limits of product kinds (maximum maturity, issuance cap...).
+        self.execute("""CREATE TABLE IF NOT EXISTS product_rule_policy (
+            key TEXT PRIMARY KEY,
+            value REAL NOT NULL CHECK(value >= 0),
+            description TEXT NOT NULL DEFAULT ''
+        )""")
+        self.conn.executemany("INSERT OR IGNORE INTO product_rule_policy(key,value,description) VALUES (?,?,?)",
+                              PRODUCT_RULE_DEFAULTS)
+        self.conn.commit()
         self.execute("""CREATE TABLE IF NOT EXISTS hybrid_bond_events (
             event_id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id TEXT NOT NULL, product_code TEXT NOT NULL,

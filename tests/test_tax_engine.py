@@ -1,6 +1,7 @@
 """Progressive brackets, same-year loss netting, carryforward and the year-end refund."""
 import tempfile
 import unittest
+from unittest import mock
 from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
@@ -8,6 +9,7 @@ from pathlib import Path
 from database import DatabaseManager
 from database.db_manager import DBManager
 from managers import tax_engine as engine
+from managers.user_manager import UserManager
 
 BRACKETS = [{"upto": 1000, "rate": 10}, {"upto": None, "rate": 20}]
 
@@ -91,6 +93,24 @@ class TaxEngineTests(unittest.TestCase):
             refunds = engine.settle_past_years(conn, now=at(2028, 1))
             self.assertEqual([(r['user_id'], r['refund']) for r in refunds], [('u', 40)])
             self.assertEqual(engine.settle_past_years(conn, now=at(2028, 2)), [])
+
+    def test_a_lost_bet_is_netted_against_the_next_win_on_the_real_path(self):
+        users = UserManager(self.db)
+        with mock.patch('random.random', return_value=0.99):
+            self.assertIn('꽝', users.gamble('u', 100)[1])
+        with mock.patch('random.random', return_value=0.0):
+            self.assertIn('당첨', users.gamble('u', 100)[1])
+        row = self.db.tax.execute_one("SELECT SUM(tax_amount) FROM tax_transactions WHERE user_id='u'")
+        self.assertEqual(Decimal(str(row[0] or 0)), 0)
+
+    def test_a_reversed_dividend_leaves_the_year_once(self):
+        self.schedule('special_dividend', method='progressive', brackets=BRACKETS)
+        self.assertEqual(self.tax(1000, source='special_dividend'), 100)
+        with self.db.atomic() as conn:
+            conn.execute("INSERT INTO tax_transactions(user_id,source,gross_amount,tax_amount,net_amount,currency_code,created_at) "
+                         "VALUES ('u','special_dividend_reversal:AAA',-1000,-100,-900,'NWX','2027-06-02 00:00:00')")
+        self.assertEqual(self.tax(1000, source='special_dividend', month=7), 100)
+        self.assertEqual(self.tax(100, source='special_dividend', month=8), 20)
 
     def test_bad_brackets_are_refused(self):
         for brackets in ([], [{"upto": 1000, "rate": 10}], [{"upto": None, "rate": 101}],

@@ -14,7 +14,7 @@ LAYERS = {
         "movement_history_manager", "order_validation", "market_session_manager",
         "trading_warning_manager", "document_consent", "price_guard"},
     1: {"currency_manager", "rate_manager", "financial_manager", "bank_journal",
-        "accounting_journal", "fx_position", "credit_score_manager", "deposit_accounts", "notification_manager", "pnl_ledger"},
+        "accounting_journal", "fx_position", "tax_engine", "credit_score_manager", "deposit_accounts", "notification_manager", "pnl_ledger"},
     2: {"bank_manager", "interest_manager", "currency_exchange_manager", "treasury_bond_manager",
         "option_manager", "futures_manager", "els_manager", "fund_manager", "investment_manager",
         "fractional_trading_manager", "foreign_securities_manager", "corporate_actions_manager", "share_restructuring_manager",
@@ -22,7 +22,7 @@ LAYERS = {
         "capital_markets_manager", "company_account_manager", "compliance_manager", "credit_risk_manager",
         "depositary_receipt_manager", "dr_deviation_monitor_manager", "dr_dividend_tax_manager", "listing_requirements",
         "fund_dividend_receiver", "price_gap_filler", "bank_companies", "asset_cost_manager", "game_funding", "funding_manager", "funding_maturity",
-        "organization_manager", "funded_recovery_manager", "alm_manager", "deposit_insurance_fund", "recovery_waterfall_posting", "rate_schedule_contracts", "bond_portfolio_risk", "prepayment_mode", "guarantor_recovery", "overdraft", "account_kind_settlement", "insolvency_manager", "withdrawal_manager", "payout_manager", "stats_manager", "fx_residual", "fx_revaluation", "baseline_report"},
+        "organization_manager", "funded_recovery_manager", "alm_manager", "deposit_insurance_fund", "recovery_waterfall_posting", "rate_schedule_contracts", "bond_portfolio_risk", "bond_variants", "prepayment_mode", "guarantor_recovery", "overdraft", "account_kind_settlement", "insolvency_manager", "withdrawal_manager", "payout_manager", "stats_manager", "fx_residual", "fx_revaluation", "baseline_report"},
     3: {"admin_manager", "admin_control_manager", "admin_commands_manager", "catalog_manager", "liquidity_manager", "compliance_commands"},
 }
 LAYER_OF = {module: layer for layer, modules in LAYERS.items() for module in modules}

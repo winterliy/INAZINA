@@ -49,7 +49,7 @@ def closing(conn, row, currency, now=None):
             interest += (ExactDecimal(paid["units"]) / 1000000 * rate / 100
                          * ExactDecimal(max(0, now - paid["epoch"])) / YEAR)
         interest = round_currency(conn, interest, currency)
-        tax = round_currency(conn, interest * InterestManager._tax_rate(conn, row["user_id"], "saving_interest") / 100,
+        tax = round_currency(conn, interest * InterestManager._tax_rate(conn, row["user_id"], "saving_interest", interest, currency) / 100,
                              currency)
         return interest, tax, f"주택청약 이자(가입기간 금리 연 {rate}%)"
     deferred = ExactDecimal(row["deferred_interest_units"] or 0) / 1000000
@@ -58,7 +58,7 @@ def closing(conn, row, currency, now=None):
             taxable = max(ExactDecimal(0), deferred - ExactDecimal(terms.get("tax_free", 0)))
             tax = round_currency(conn, taxable * ExactDecimal(terms.get("separate_tax_percent", 0)) / 100, currency)
             return 0, tax, "ISA 비과세·분리과세 정산"
-        tax = round_currency(conn, deferred * InterestManager._tax_rate(conn, row["user_id"], "saving_interest") / 100,
+        tax = round_currency(conn, deferred * InterestManager._tax_rate(conn, row["user_id"], "saving_interest", deferred, currency) / 100,
                              currency)
         return 0, tax, "ISA 의무가입기간 전 해지(일반과세)"
     if kind == "irp":

@@ -185,7 +185,7 @@ class FuturesManager:
         cash_mark = AccountingJournal.futures_cash_mark(conn, now)
         currency = self._currency(conn)
         tax = (self.users._tax_in_home_currency(conn, order["user_id"], "futures_realized_gain",
-                                                max(0, realized_pnl), currency) if closing else 0)
+                                                realized_pnl, currency) if closing else 0)
         if closing:
             from functions.money import currency_precision
             from managers.pnl_ledger import PnlLedger
@@ -277,7 +277,7 @@ class FuturesManager:
                     cash_mark = AccountingJournal.futures_cash_mark(conn, now)
                     currency = self._currency(conn)
                     tax = self.users._tax_in_home_currency(conn, position["user_id"], "futures_realized_gain",
-                                                           max(0, net_pnl), currency)
+                                                           net_pnl, currency)
                     from functions.money import currency_precision
                     from managers.pnl_ledger import PnlLedger
                     PnlLedger.record(conn, position["user_id"], "futures",
