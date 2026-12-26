@@ -37,6 +37,8 @@ class NationalityManager:
             ("option_positions", "user_id=? AND quantity>0", "보유 옵션"),
             ("option_collateral_lots", "writer_id=?", "옵션 담보"),
             ("els_subscriptions", f"user_id=? AND status NOT IN {CLOSED_ELS_STATES}", "ELS 청약·보유"),
+            # Removing the account would silently drop the money borrowed on it (close_account refuses the same way).
+            ("accounts", "user_id=? AND overdraft_units>0", "갚지 않은 마이너스통장 사용액"),
         )
         for table, condition, label in checks:
             exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
