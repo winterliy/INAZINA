@@ -347,5 +347,10 @@ class WithdrawalManager:
                         if "append-only" not in str(error) and "immutable" not in str(error):
                             raise
                         retained.append(f"{table}.{column}")
+        # A wallet's first row is keyed by the member ID and skipped on conflict: left behind, it would silently swallow
+        # the first row of the same ID registering again with cash.
+        for kind in ("insert", "opening"):
+            conn.execute("UPDATE customer_wallet_ledger SET source_key=? WHERE source_key=?",
+                         (f"{kind}:cash:{tomb}", f"{kind}:cash:{old}"))
         conn.execute("DELETE FROM users WHERE user_id=?", (old,))
         return retained

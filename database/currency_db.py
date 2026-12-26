@@ -2075,7 +2075,7 @@ class CurrencyDB(DBManager):
     FACTOR = "(CASE {places} WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)"
 
     # Quoted on purpose: a bare `users.` is a legacy schema qualifier that the SQL layer strips, which left
-    # `n.nationality=nationality` (always true) and scaled every wallet by the most precise currency of any country.
+    # `n.nationality=nationality` (always true) and scaled the affected wallets by the most precise currency of any country.
     OUTER_NATIONALITY = '"users".nationality'
 
     def _ensure_cash_minor(self):

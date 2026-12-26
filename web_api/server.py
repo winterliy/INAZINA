@@ -4785,6 +4785,7 @@ def accounting_close_overview(check=False):
         history = FxResiduals.history(conn)
         baselines = BaselineReport.collect(conn)
         baseline_findings = BaselineReport.immutability_findings(conn)
+        wallet_chain = AccountingJournal.wallet_balance_chain(conn)
         fx_check = FxRevaluation.close_check(conn)
         revaluation = {"preview": FxRevaluation.preview(conn), "history": FxRevaluation.history(conn),
                        "period": fx_check['period'], "closeCheck": fx_check,
@@ -4796,7 +4797,9 @@ def accounting_close_overview(check=False):
              {"key": "fx_revaluation", "label": "외환 포지션 평가", "ok": not fx_findings,
               "detail": f"이번 기간 평가 이상 {len(fx_findings)}건"},
              {"key": "baseline_immutable", "label": "기준선 수정 방지", "ok": not baseline_findings,
-              "detail": f"수정 가능한 기준선 {len(baseline_findings)}개"}]
+              "detail": f"수정 가능한 기준선 {len(baseline_findings)}개"},
+             {"key": "wallet_balance_chain", "label": "지갑 저장 잔액 누적", "ok": not wallet_chain["balance_chain_gaps"],
+              "detail": f"어긋남 {wallet_chain['balance_chain_gaps']}건 · 기준선 이전 {wallet_chain['balance_chain_baselined_rows']}건"}]
     close_ready = None
     if report is not None:
         coverage = report.get("amount_field_coverage") or {}
@@ -4809,7 +4812,7 @@ def accounting_close_overview(check=False):
             {"key": "lineage", "label": "금액 계보(원장 연결)", "ok": not unconnected,
              "detail": f"원장에 연결되지 않은 금액 표 {len(unconnected)}개"},
         ] + gates
-        close_ready = bool(report.get("close_ready")) and pending == 0 and not fx_findings and not baseline_findings
+        close_ready = bool(report.get("close_ready")) and pending == 0 and not fx_findings and not baseline_findings and not wallet_chain["balance_chain_gaps"]
     return {"gates": gates, "checked": report is not None, "closeReady": close_ready, "residuals": residuals, "history": history,
             "revaluation": revaluation, "baselines": baselines, "baselineFindings": baseline_findings}
 

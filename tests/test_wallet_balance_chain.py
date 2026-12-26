@@ -1,4 +1,4 @@
-"""The stored wallet balance is checked against the running sum of movements, and currency edits never rescale other countries' cash."""
+"""The stored wallet balance is checked against the running sum of movements, and currency edits scale cash by the right currency."""
 import tempfile
 import unittest
 from pathlib import Path
@@ -7,6 +7,7 @@ from database import DatabaseManager
 from database.db_manager import DBManager
 from managers.accounting_journal import AccountingJournal
 from managers.admin_control_manager import AdminControlManager
+from managers.withdrawal_manager import WithdrawalManager
 
 
 class _Base(unittest.TestCase):
@@ -73,14 +74,27 @@ class WalletBalanceChainTests(_Base):
             self.assertEqual(conn.execute("SELECT COUNT(*) FROM customer_wallet_ledger WHERE user_id='holder'").fetchone()[0], 1)
 
 
+    def test_a_member_who_left_can_register_again_without_losing_the_first_wallet_row(self):
+        class Bot:
+            db = self.db
+        with self.db.atomic() as conn:
+            conn.execute("UPDATE users SET cash_minor=0 WHERE user_id='holder'")
+            user = conn.execute("SELECT * FROM users WHERE user_id='holder'").fetchone()
+            WithdrawalManager(Bot())._replace_id(conn, user, 'w-holder')
+        self.db.users.create_user('holder', 'Holder', '낙원', 300)
+        with self.db.atomic() as conn:
+            check = self.customer(conn)
+        self.assertEqual((check['status'], check['balance_gaps'], check['balance_chain_gaps']), ('matched', 0, 0), check)
+
+
 class CountryCurrencyCashTests(_Base):
     def cash(self, conn, user):
         return int(conn.execute("SELECT cash_minor FROM users WHERE user_id=?", (user,)).fetchone()[0])
 
-    def test_one_country_changing_currency_does_not_rescale_another_countrys_cash(self):
+    def test_a_country_currency_or_precision_edit_scales_its_citizens_by_their_own_currency(self):
         with self.db.atomic() as conn:
             conn.execute("INSERT INTO country_currencies(nationality,currency_code) VALUES ('미국','USD')")
-            # Both rescale triggers that name other countries: a currency repointed, then a currency's precision edited.
+            # While another country uses a 2-decimal currency: repoint a country's currency, then edit its precision.
             conn.execute("UPDATE country_currencies SET currency_code='USD' WHERE nationality='낙원'")
             conn.execute("UPDATE country_currencies SET currency_code='NWX' WHERE nationality='낙원'")
             self.assertEqual(self.cash(conn, 'holder'), 500)
