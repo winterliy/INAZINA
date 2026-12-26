@@ -2,6 +2,7 @@
 // built and served by ui.ts) and the automatic consent for INAZINA's own apps.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type Provider from "oidc-provider";
+import { sessionVersion } from "./provider.js";
 
 export type InternalRequest = (method: "GET" | "POST", path: string, userId: string | undefined, body?: unknown) => Promise<{ status: number; body: any }>;
 export type AppUrls = { home: string }; // the app the login server sends people back to (its address ends with /)
@@ -66,13 +67,13 @@ export function createInteractionHandler(deps: InteractionDeps): (request: Incom
   const expired = (response: ServerResponse) => sendHtml(response, 400, "<!doctype html><meta charset=\"utf-8\"><p>로그인 요청이 만료되었습니다. 앱에서 다시 시작해 주세요.</p>");
 
   // One credential attempt, shared by the form and the JSON login: `status` 200 means signed in (with `accountId`).
-  async function attempt(request: IncomingMessage, clientId: string, loginId: string, password: string): Promise<{ status: number; error?: string; accountId?: string }> {
+  async function attempt(request: IncomingMessage, clientId: string, loginId: string, password: string): Promise<{ status: number; error?: string; accountId?: string; authVersion?: number }> {
     const key = `${deps.clientIp(request)}:idp:${loginId}`;
     const previous = failures.get(key);
     if (previous && previous.resetAt > Date.now() && previous.count >= maxFailures) return { status: 429, error: "login_rate_limited" };
     const meta = { clientIp: deps.clientIp(request), userAgent: String(request.headers["user-agent"] ?? "").slice(0, 300), app: appLabels[clientId] ?? clientId };
     const result = await deps.internalRequest("POST", "/internal/auth/login", undefined, { loginId, password, meta });
-    if (result.status === 200 && result.body.user?.userId) { failures.delete(key); return { status: 200, accountId: String(result.body.user.userId) }; }
+    if (result.status === 200 && result.body.user?.userId) { failures.delete(key); return { status: 200, accountId: String(result.body.user.userId), authVersion: Number(result.body.user.authVersion) }; }
     if (result.status === 401 || result.status === 404) {
       const current = previous && previous.resetAt > Date.now() ? previous : { count: 0, resetAt: Date.now() + failureWindowMs };
       current.count += 1;
@@ -121,7 +122,7 @@ export function createInteractionHandler(deps: InteractionDeps): (request: Incom
       const result = await attempt(request, clientId, loginId, password);
       if (result.status !== 200) { sendJson(response, result.status, { error: result.error }); return true; }
       // remember: false -> the single sign-on session lives only as long as the browser stays open.
-      const outcome = { login: { accountId: result.accountId!, remember: false } };
+      const outcome = { login: { accountId: result.accountId!, remember: false, acr: sessionVersion(result.authVersion!) } };
       sendJson(response, 200, { redirectTo: await provider.interactionResult(request, response, outcome, { mergeWithLastSubmission: false }) });
       return true;
     }

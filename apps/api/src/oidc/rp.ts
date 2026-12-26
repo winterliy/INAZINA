@@ -24,12 +24,16 @@ export function safeReturnTo(value: string | null | undefined): string {
   return value.slice(0, 500);
 }
 
-export async function verifyIdToken(idToken: string, options: { issuer: string; audience: string; nonce: string; keys: JWTVerifyGetKey }): Promise<VerifiedIdToken> {
+// `maxAgeSeconds`: the client asks for a recent login (the console). The browser carries the authorization URL, so the
+// max_age in it cannot be trusted: the token's auth_time is checked again here.
+export async function verifyIdToken(idToken: string, options: { issuer: string; audience: string; nonce: string; keys: JWTVerifyGetKey; maxAgeSeconds?: number }): Promise<VerifiedIdToken> {
   try {
     const { payload } = await jwtVerify(idToken, options.keys, { issuer: options.issuer, audience: options.audience, algorithms: ["RS256"] });
     if (payload.nonce !== options.nonce) throw new Error("nonce");
     if (typeof payload.sub !== "string" || !payload.sub || payload.sub.length > 120 || /[\u0000-\u001f]/.test(payload.sub)) throw new Error("sub");
     if (typeof payload.auth_version !== "number" || !Number.isInteger(payload.auth_version)) throw new Error("auth_version");
+    // one minute of slack for the redirect and code exchange
+    if (options.maxAgeSeconds && !(typeof payload.auth_time === "number" && Date.now() / 1000 - payload.auth_time <= options.maxAgeSeconds + 60)) throw new Error("auth_time");
     return { sub: payload.sub, authVersion: payload.auth_version, ...(typeof payload.name === "string" ? { name: payload.name } : {}), ...(typeof payload.role === "string" ? { role: payload.role } : {}) };
   } catch { throw new Error("invalid_token"); }
 }
@@ -116,7 +120,7 @@ export function createRp(deps: RpDeps): { handle: (request: IncomingMessage, res
       idToken = String(((await exchange.json()) as { id_token?: string }).id_token ?? "");
     } catch { return fail(response, "oidc_unavailable"); }
     let verified: VerifiedIdToken;
-    try { verified = await verifyIdToken(idToken, { issuer, audience: client.clientId, nonce: String(transaction.nonce), keys: found.keys }); }
+    try { verified = await verifyIdToken(idToken, { issuer, audience: client.clientId, nonce: String(transaction.nonce), keys: found.keys, maxAgeSeconds: client.maxAgeSeconds }); }
     catch { return fail(response, "invalid_token"); }
     redirect(response, safeReturnTo(transaction.returnTo), [deps.issueSession(verified.sub, verified.authVersion), txHeader("", 0)]);
   }

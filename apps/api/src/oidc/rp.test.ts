@@ -17,10 +17,10 @@ test("safeReturnTo keeps paths on this site and replaces everything else with /"
   assert.equal(safeReturnTo("/" + "a".repeat(900)).length, 500);
 });
 
-async function signing(overrides: { iss?: string; aud?: string; nonce?: string; exp?: string; key?: CryptoKey; auth_version?: unknown; sub?: string } = {}) {
+async function signing(overrides: { iss?: string; aud?: string; nonce?: string; exp?: string; key?: CryptoKey; auth_version?: unknown; sub?: string; auth_time?: number } = {}) {
   const pair = await generateKeyPair("RS256", { extractable: true });
   const jwk = { ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "RS256", use: "sig" };
-  const claims: Record<string, unknown> = { name: "앨리스", role: "admin", auth_version: "auth_version" in overrides ? overrides.auth_version : 3, nonce: overrides.nonce ?? "n1" };
+  const claims: Record<string, unknown> = { name: "앨리스", role: "admin", auth_version: "auth_version" in overrides ? overrides.auth_version : 3, nonce: overrides.nonce ?? "n1", ...(overrides.auth_time ? { auth_time: overrides.auth_time } : {}) };
   const token = await new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: "k1" }).setSubject(overrides.sub ?? "alice")
     .setIssuer(overrides.iss ?? "https://id.inazina.kr/oidc").setAudience(overrides.aud ?? "naru").setIssuedAt().setExpirationTime(overrides.exp ?? "5m")
     .sign(overrides.key ?? pair.privateKey);
@@ -220,4 +220,45 @@ test("login passes the requested account screen on as ui_mode, and drops anythin
       assert.equal(target.searchParams.has("ui_mode"), false, bad);
     }
   } finally { await all.close(); }
+});
+
+test("a console ID token without a recent auth_time is refused, whatever max_age the browser carried", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  for (const [name, authTime] of [["missing", undefined], ["older than max_age", now - 1_000]] as const) {
+    const { token, keys } = await signing({ auth_time: authTime });
+    await assert.rejects(verifyIdToken(token, { ...expected, keys, maxAgeSeconds: 900 }), /invalid_token/, name);
+  }
+  const fresh = await signing({ auth_time: now - 100 });
+  assert.equal((await verifyIdToken(fresh.token, { ...expected, keys: fresh.keys, maxAgeSeconds: 900 })).sub, "alice");
+});
+
+test("the provider puts auth_time in console tokens even when max_age was removed from the address", async () => {
+  const all = await startAll();
+  try {
+    const rpJar = new Jar();
+    const start = await send(`${all.consoleBase}/api/auth/oidc/login`, rpJar);
+    const tampered = new URL(start.headers.get("location")!);
+    tampered.searchParams.delete("max_age");
+    const callback = await idpSignIn(all.idpBase, new Jar(), tampered.href, `${all.consoleBase}/api/auth/oidc/callback`);
+    assert.equal((await send(callback.href, rpJar)).headers.get("location"), "/");
+    assert.deepEqual(all.sessions, [["alice", 3]]);
+  } finally { await all.close(); }
+});
+
+test("a login server session does not outlive a password change or a forced logout", async () => {
+  const all = await startAll();
+  try {
+    const idpJar = new Jar();
+    const startLogin = async (rpJar: Jar) => (await send(`${all.rpBase}/api/auth/oidc/login`, rpJar)).headers.get("location")!;
+    await idpSignIn(all.idpBase, idpJar, await startLogin(new Jar()), callbackPrefix(all.rpBase));
+    const again = await send(await startLogin(new Jar()), idpJar);
+    assert.doesNotMatch(again.headers.get("location")!, /\/interaction\//, "single sign-on while nothing changed");
+    alice.authVersion = 4;
+    const after = await send(await startLogin(new Jar()), idpJar);
+    assert.match(after.headers.get("location")!, /\/oidc\/interaction\//, "the password is asked again");
+    const rpJar = new Jar();
+    const callback = await idpSignIn(all.idpBase, idpJar, await startLogin(rpJar), callbackPrefix(all.rpBase));
+    await send(callback.href, rpJar);
+    assert.deepEqual(all.sessions, [["alice", 4]]);
+  } finally { alice.authVersion = 3; await all.close(); }
 });

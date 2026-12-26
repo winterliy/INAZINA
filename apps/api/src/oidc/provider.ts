@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { exportJWK, generateKeyPair } from "jose";
-import Provider, { type AccountClaims, type Configuration } from "oidc-provider";
+import Provider, { interactionPolicy, type AccountClaims, type Configuration } from "oidc-provider";
 import { createAdapterClass, type StoreCall } from "./adapter.js";
 import type { OidcClient } from "./clients.js";
 
@@ -22,6 +22,22 @@ export type ProviderDeps = {
 };
 
 const mountPath = "/oidc";
+
+// Recorded in the login server's own session (as acr) when someone signs in.
+export const sessionVersion = (authVersion: number): string => `av:${authVersion}`;
+
+// A password change, a logout or an administrator's "log out everywhere" raises the account's auth version. Without this
+// check the login server's session would outlive that and silently sign the browser in again with the new version.
+function loginPolicy(findAccount: ProviderDeps["findAccount"]) {
+  const policy = interactionPolicy.base();
+  policy.get("login")!.checks.add(new interactionPolicy.Check("credentials_changed", "the account's credentials changed since this sign-in", async (ctx) => {
+    const session = ctx.oidc.session;
+    if (!session?.accountId) return interactionPolicy.Check.NO_NEED_TO_PROMPT;
+    const account = await findAccount(session.accountId);
+    return account && session.acr === sessionVersion(account.authVersion) ? interactionPolicy.Check.NO_NEED_TO_PROMPT : interactionPolicy.Check.REQUEST_PROMPT;
+  }));
+  return policy;
+}
 
 export function claimsFor(account: Account, scope: string): AccountClaims {
   const claims: AccountClaims = { sub: account.userId };
@@ -44,7 +60,7 @@ export function createProvider(deps: ProviderDeps): Provider {
       client_id: client.clientId, token_endpoint_auth_method: "none", application_type: "web",
       redirect_uris: client.redirectUris, post_logout_redirect_uris: client.postLogoutRedirectUris,
       grant_types: ["authorization_code"], response_types: ["code"],
-      ...(client.maxAgeSeconds ? { default_max_age: client.maxAgeSeconds } : {}),
+      ...(client.maxAgeSeconds ? { default_max_age: client.maxAgeSeconds, require_auth_time: true } : {}),
     })),
     cookies: { keys: deps.cookieKeys },
     jwks: deps.jwks as Configuration["jwks"],
@@ -57,7 +73,7 @@ export function createProvider(deps: ProviderDeps): Provider {
     pkce: { required: () => true }, // S256 is the library default; the discovery test pins it
     issueRefreshToken: async () => false,
     ttl: { AuthorizationCode: 60, AccessToken: 300, IdToken: 300, Interaction: 600, Session: 43_200, Grant: 43_200 },
-    interactions: { url: (_ctx, interaction) => `${mountPath}/interaction/${interaction.uid}` },
+    interactions: { url: (_ctx, interaction) => `${mountPath}/interaction/${interaction.uid}`, policy: loginPolicy(deps.findAccount) },
     features: {
       devInteractions: { enabled: false },
       // Signing out is confirmed automatically: the page submits its own form, so a sign-out request ends the session at once.

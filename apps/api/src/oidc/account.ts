@@ -1,5 +1,6 @@
 // The account screens' server side on the identity provider: which screen to open, countries, Discord verification, and
 // registering / resetting a password (which ends by signing the person in to the login interaction they came from).
+import { sessionVersion } from "./provider.js";
 import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type Provider from "oidc-provider";
@@ -73,7 +74,7 @@ export function createAccountHandler(deps: AccountDeps): (request: IncomingMessa
     if (result.status < 200 || result.status >= 300 || !user?.userId) return sendJson(response, result.status, result.body);
     used.set(proof.nonce, proof.exp);
     // The new (or recovered) account is signed in right away, as it always was; the session lasts as long as the browser stays open.
-    const redirectTo = await provider.interactionResult(request, response, { login: { accountId: String(user.userId), remember: false } }, { mergeWithLastSubmission: false });
+    const redirectTo = await provider.interactionResult(request, response, { login: { accountId: String(user.userId), remember: false, acr: sessionVersion(Number(user.authVersion)) } }, { mergeWithLastSubmission: false });
     response.setHeader("set-cookie", cookie(verifiedCookie, "", 0, verifiedPath));
     sendJson(response, 200, { redirectTo });
   }

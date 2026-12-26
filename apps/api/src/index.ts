@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual, randomBytes } from "node:crypto";
+import { createHash, timingSafeEqual, randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { createRateLimiter, createSharedCache, guestRatePerMinute, publicMarketPath } from "./publicMarket.js";
 import { LOG_SERVICES, processRunning, readLog, safeSettings, serviceStatus } from "./ops.js";
 import { setupOidc } from "./oidc/setup.js";
+import { createSessions, mayReturnToAdmin, sessionCookie } from "./session.js";
 
 const projectRoot = findProjectRoot();
 
@@ -18,9 +19,8 @@ try {
   if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 }
 
-type Principal = { userId: string; authVersion: number; by?: string };
+type Principal = { userId: string; authVersion: number; by?: string; exp: number };
 type User = { userId: string; nickname: string; role: string; nationality: string; cash: number; creditScore: number; authVersion: number };
-type SignedPayload = { kind: "session"; userId: string; exp: number; authVersion?: number; by?: string };
 
 const host = "127.0.0.1";
 const port = Number(process.env.PORT ?? 4312);
@@ -33,7 +33,6 @@ const pythonPorts = Array.from({ length: pythonWorkers }, (_, index) => pythonPo
 let nextPythonPort = 0;
 const internalToken = randomBytes(32).toString("hex");
 const authSecret = process.env.INAZINA_AUTH_SECRET || randomBytes(32).toString("hex");
-const sessionCookie = "inazina_session";
 const python = existsSync(join(projectRoot, ".venv", "bin", "python"))
   ? join(projectRoot, ".venv", "bin", "python")
   : process.env.PYTHON ?? "python3";
@@ -75,52 +74,22 @@ function send(response: ServerResponse, status: number, body: unknown, headers: 
   response.end(JSON.stringify(body));
 }
 
-function signed(value: Omit<SignedPayload, "kind"> & { kind: SignedPayload["kind"] }): string {
-  const payload = Buffer.from(JSON.stringify(value)).toString("base64url");
-  const signature = createHmac("sha256", authSecret).update(payload).digest("base64url");
-  return `${payload}.${signature}`;
-}
-
-function verifiedCookie(value: string | undefined): SignedPayload | undefined {
-  if (!value) return undefined;
-  const [payload, signature] = value.split(".");
-  if (!payload || !signature) return undefined;
-  const expected = createHmac("sha256", authSecret).update(payload).digest();
-  let actual: Buffer;
-  try { actual = Buffer.from(signature, "base64url"); } catch { return undefined; }
-  if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return undefined;
-  try {
-    const result = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as SignedPayload;
-    return result.exp > Math.floor(Date.now() / 1000) ? result : undefined;
-  } catch { return undefined; }
-}
-
 function cookieValue(request: IncomingMessage, name: string): string | undefined {
   const cookies = request.headers.cookie?.split(";") ?? [];
   const entry = cookies.map((part) => part.trim()).find((part) => part.startsWith(`${name}=`));
   return entry ? decodeURIComponent(entry.slice(name.length + 1)) : undefined;
 }
 
-// `maxAge` undefined: a browser-session cookie, gone when the browser is closed.
-function cookieHeader(name: string, value: string, maxAge?: number): string {
-  const secure = process.env.INAZINA_COOKIE_SECURE === "true" ? "; Secure" : "";
-  return `${name}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=/${maxAge === undefined ? "" : `; Max-Age=${maxAge}`}${secure}`;
-}
-
-// `by`: the administrator who signed in as this country or company account ($login on the web).
-// `browserSession`: the cookie is dropped when the browser closes (single sign-on); the signed expiry stays 12 hours either way.
-function sessionHeader(userId: string, authVersion: number, by?: string, browserSession = false): string {
-  return cookieHeader(sessionCookie, signed({ kind: "session", userId, authVersion, ...(by ? { by } : {}), exp: Math.floor(Date.now() / 1000) + 43_200 }), browserSession ? undefined : 43_200);
-}
+const sessions = createSessions(authSecret, process.env.INAZINA_COOKIE_SECURE === "true");
 // The administrator behind the current request's delegated session, forwarded to the Python service.
 const delegation = new AsyncLocalStorage<string>();
 
 function principalFor(request: IncomingMessage): Principal | undefined {
-  const session = verifiedCookie(cookieValue(request, sessionCookie));
-  if (session?.kind === "session" && typeof session.userId === "string" &&
+  const session = sessions.read(cookieValue(request, sessionCookie));
+  if (session && typeof session.userId === "string" &&
       session.userId.length > 0 && session.userId.length <= 120 && !/[\u0000-\u001f]/.test(session.userId) &&
       typeof session.authVersion === "number" && Number.isInteger(session.authVersion)) {
-    return { userId: session.userId, authVersion: session.authVersion, ...(typeof session.by === "string" && session.by ? { by: session.by } : {}) };
+    return { userId: session.userId, authVersion: session.authVersion, exp: session.exp, ...(typeof session.by === "string" && session.by ? { by: session.by } : {}) };
   }
   return undefined;
 }
@@ -318,19 +287,19 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     return;
   }
   if (request.method === "POST" && url.pathname === "/api/auth/logout") {
-    const session = verifiedCookie(cookieValue(request, sessionCookie));
-    if (session?.kind === "session" && session.by) {
+    const session = sessions.read(cookieValue(request, sessionCookie));
+    if (session?.by) {
       // Leaving a country or company account returns to the administrator who signed in as it.
       const admin = await delegation.exit(() => internalGet("/internal/me", session.by));
-      if (admin.status === 200 && admin.body.user?.role === "admin") {
-        send(response, 200, { success: true, returnedTo: admin.body.user }, { "set-cookie": sessionHeader(admin.body.user.userId, admin.body.user.authVersion) });
+      if (admin.status === 200 && mayReturnToAdmin(session, admin.body.user)) {
+        send(response, 200, { success: true, returnedTo: admin.body.user }, { "set-cookie": sessions.header(admin.body.user.userId, admin.body.user.authVersion, undefined, session.exp) });
         return;
       }
-    } else if (session?.kind === "session") {
+    } else if (session) {
       await internalRequest("POST", "/internal/auth/logout", session.userId, {});
     }
     const logoutUrl = oidc.rp ? await oidc.rp.logoutUrl(request.headers.host ?? "") : undefined; // also ends the single sign-on session
-    send(response, 200, { success: true, ...(logoutUrl ? { logoutUrl } : {}) }, { "set-cookie": cookieHeader(sessionCookie, "", 0) });
+    send(response, 200, { success: true, ...(logoutUrl ? { logoutUrl } : {}) }, { "set-cookie": sessions.clear() });
     return;
   }
 
@@ -355,7 +324,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   }
   const user = identity.body.user as User;
   if (principal.authVersion !== undefined && user.authVersion !== principal.authVersion) {
-    send(response, 401, { error: "session_expired" }, { "set-cookie": cookieHeader(sessionCookie, "", 0) });
+    send(response, 401, { error: "session_expired" }, { "set-cookie": sessions.clear() });
     return;
   }
 
@@ -397,7 +366,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
     }
     const result = await internalRequest("POST", "/internal/admin/login-as", principal.userId, await requestJson(request));
     if (result.status === 200 && result.body.userId) {
-      send(response, 200, result.body, { "set-cookie": sessionHeader(result.body.userId, user.authVersion, user.userId) });
+      send(response, 200, result.body, { "set-cookie": sessions.header(result.body.userId, user.authVersion, user.userId, principal.exp) });
     } else send(response, result.status, result.body);
     return;
   }
@@ -425,8 +394,9 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   }
   if (url.pathname === "/api/hts/password" && request.method === "POST") {
     const result = await internalRequest("POST", "/internal/hts/password", principal.userId, await requestJson(request));
-    // The change bumps the credential's auth version; reissue this browser's session so it stays signed in.
-    if (result.status === 200 && result.body.user) send(response, 200, { success: true }, { "set-cookie": sessionHeader(result.body.user.userId, result.body.user.authVersion) });
+    // The change bumps the credential's auth version; reissue this browser's session so it stays signed in. A delegated session
+    // ($login) rests on the administrator's credential, which did not change.
+    if (result.status === 200 && result.body.user) send(response, 200, { success: true }, principal.by ? {} : { "set-cookie": sessions.header(result.body.user.userId, result.body.user.authVersion, undefined, principal.exp) });
     else send(response, result.status, result.body);
     return;
   }
@@ -765,7 +735,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
       return;
     }
     const logoutUrl = oidc.rp ? await oidc.rp.logoutUrl(request.headers.host ?? "") : undefined;
-    send(response, 200, { success: true, ...(logoutUrl ? { logoutUrl } : {}) }, { "set-cookie": cookieHeader(sessionCookie, "", 0) });
+    send(response, 200, { success: true, ...(logoutUrl ? { logoutUrl } : {}) }, { "set-cookie": sessions.clear() });
     return;
   }
 
@@ -1183,7 +1153,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
 
 // Single sign-on (docs/sso.md): with INAZINA_OIDC_ISSUER set, the identity provider answers its own host first.
 const oidc = await setupOidc({ env: process.env, jwksFile: join(projectRoot, "database", "oidc_jwks.json"), authSecret, internalRequest, clientIp,
-  uiDir: join(projectRoot, "apps", "id", "dist"), issueSession: (userId, authVersion) => sessionHeader(userId, authVersion, undefined, true) });
+  uiDir: join(projectRoot, "apps", "id", "dist"), issueSession: (userId, authVersion) => sessions.header(userId, authVersion) });
 
 const server = createServer((request, response) => {
   const by = principalFor(request)?.by;
