@@ -105,6 +105,17 @@ def main():
         results.append({"step": "controls overview carries alerts", "status": controls[0], "ok": controls[0] == 200 and len(controls[1].get("anomalies", [])) == 3, "error": None})
         if not results[-1]["ok"]:
             failed.append("controls overview")
+        # The web screens never send approvalId: the same request sent again continues the approved one.
+        adjust = {"command": "$잔고수정", "arguments": f"{MEMBER} add 1"}
+        held = step("balance command is held", call("POST", "/internal/admin/commands", ADM1, adjust), 409, lambda b: b["error"] == "approval_required")
+        step("pending resend keeps the same request", call("POST", "/internal/admin/commands", ADM1, adjust), 409,
+             lambda b: b["approvalRequestId"] == held["approvalRequestId"])
+        step("other administrator approves the command", call("POST", "/internal/admin/approvals", ADM2, {"action": "approve", "requestId": held["approvalRequestId"]}), 200)
+        step("web-style resend runs the command", call("POST", "/internal/admin/commands", ADM1, adjust), 200, lambda b: b["success"] is True)
+        step("running it again needs a new approval", call("POST", "/internal/admin/commands", ADM1, adjust), 409,
+             lambda b: b["approvalRequestId"] != held["approvalRequestId"])
+        step("database row insert is held", call("POST", "/internal/admin/db/tables/settings/rows", ADM1, {"values": {"key": "e2e", "value": "1"}}), 409)
+        step("approval table is not editable", call("GET", "/internal/admin/db/tables/admin_approval_decisions", ADM1), 400, lambda b: b["error"] == "table_not_found")
         off = step("switch off is held", call("POST", "/internal/admin/approvals", ADM1, {"action": "set_switch", "enabled": False}), 409)
         step("other administrator approves switch off", call("POST", "/internal/admin/approvals", ADM2, {"action": "approve", "requestId": off["approvalRequestId"]}), 200)
         step("switch off succeeds", call("POST", "/internal/admin/approvals", ADM1, {"action": "set_switch", "enabled": False, "approvalId": off["approvalRequestId"]}), 200,
