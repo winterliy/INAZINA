@@ -127,6 +127,32 @@ class DualApprovalTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "approver_not_valid"):
                 approval.gate(conn, "adm1", self.path, {**self.body, "approvalId": request_id})
 
+    def test_resending_the_same_write_without_an_id_continues_its_own_request(self):
+        # The web screens never send approvalId: "run the same action again after approval" has to work.
+        self.turn_on()
+        body = {"action": "post", "userId": "citizen", "eventKey": "ui-11111111-1111-1111-1111-111111111111"}
+        path = "/internal/admin/recovery-waterfall"
+        again = {**body, "eventKey": "ui-22222222-2222-2222-2222-222222222222"}      # the screen makes a new token per click
+        with self.conn() as conn:
+            state, request_id = approval.gate(conn, "adm1", path, dict(body))
+            self.assertEqual(state, "needs")
+            self.assertEqual(approval.gate(conn, "adm1", path, dict(again)), ("needs", request_id))        # pending: no duplicate request
+        with self.conn() as conn:
+            approval.decide(conn, "adm2", request_id, "approve")
+        with self.conn() as conn:
+            self.assertEqual(approval.gate(conn, "adm1", path, {**again, "userId": "adm2"})[0], "needs")    # other content: new request
+            self.assertEqual(approval.gate(conn, "adm1", path, dict(again)), ("ok", request_id))
+            self.assertEqual(approval.current_approver(), "adm2")
+            approval.consume(conn, request_id, "adm1")
+        with self.conn() as conn:
+            state, fresh = approval.gate(conn, "adm1", path, dict(again))                                  # used once only
+            self.assertEqual(state, "needs")
+            self.assertNotEqual(fresh, request_id)
+
+    def test_a_key_the_administrator_typed_is_part_of_what_was_approved(self):
+        path = "/internal/admin/compliance"
+        self.assertNotEqual(approval.payload_hash(path, {"eventKey": "a"}), approval.payload_hash(path, {"eventKey": "b"}))
+
     def test_every_step_is_audited_and_the_tables_are_append_only(self):
         self.turn_on()
         request_id = self.request()
@@ -203,6 +229,21 @@ class GateWiringTests(unittest.TestCase):
             "funding.draw": ("/internal/admin/funding", {"action": "draw"}), "funding.set_limit": ("/internal/admin/funding", {"action": "set_limit"}),
             "ftp_rate.apply": ("/internal/admin/compliance", {"action": "ftp_rate_apply"}),
             "approval.switch_off": ("/internal/admin/approvals", {"action": "set_switch", "enabled": False}),
+            "db.insert": ("/internal/admin/db/tables/t/rows", {}), "ftp_rate.revert": ("/internal/admin/compliance", {"action": "ftp_rate_revert"}),
+            "user.web_password": ("/internal/admin/user/u/web", {"action": "password"}),
+            "command.money": ("/internal/admin/commands", {"command": " $잔고수정"}),
+            "national.transfer": ("/internal/admin/commands", {"command": "$송금", "national": True}),
+            "treasury.set": ("/internal/admin/countries/n", {"action": "treasury"}), "country.delete": ("/internal/admin/countries/n", {"action": "delete"}),
+            "product.terminate": ("/internal/admin/products/p/status", {"terminate": True}),
+            "court.approve": ("/internal/admin/court/1", {"status": "approved"}),
+            "company.transfer": ("/internal/admin/companies/c", {"command": "송금"}),
+            "company.capital": ("/internal/admin/companies/c/share-actions", {"action": "issue_shares"}),
+            "company_journal.write": ("/internal/admin/companies/c/journal", {"action": "entry"}),
+            "liquidity.provision": ("/internal/admin/liquidity", {"action": "provision"}),
+            "recovery_waterfall.post": ("/internal/admin/recovery-waterfall", {"action": "post"}),
+            "guarantor.claim": ("/internal/admin/guarantor", {"action": "claim"}),
+            "deposit_insurance_fund.write": ("/internal/admin/deposit-insurance-fund", {"action": "cover_shortfall"}),
+            "loan.chargeoff": ("/internal/admin/compliance", {"action": "loan_charge_off"}),
         }
         self.assertEqual(set(cases), set(approval.HIGH_RISK_ACTIONS))
         for key, (path, payload) in cases.items():

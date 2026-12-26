@@ -2,7 +2,8 @@
 
 When the switch ``admin_dual_approval`` is on, a request that matches ``risk_action`` is not executed on first submit. The gate records a
 request (409 ``approval_required`` with its id), a *different* administrator approves or rejects it, and the requester sends the same request
-again with ``approvalId``. The gate then checks that the request is for exactly this path and payload (hash), was approved by someone other
+again (``approvalId`` is optional: without it the gate finds the requester's own open request for the same path and payload, which is what the
+web screens do). The gate then checks that the request is for exactly this path and payload (hash), was approved by someone other
 than the requester who is still an administrator, has not expired and has not been used; the approval is consumed only when the write
 succeeds. Requests, decisions, uses and role changes are append-only tables; every step also writes an ``admin_audit`` row (action key and
 payload hash only, never the values).
@@ -11,6 +12,7 @@ Turning the switch on needs at least two active administrators; turning it off w
 """
 import hashlib
 import json
+import re
 import threading
 import time
 
@@ -22,12 +24,21 @@ TTL_SECONDS = 24 * 3600
 # Prudential parameters whose change switches behaviour that moves money (managers/alm_manager.py).
 RISK_PARAMETER_KEYS = ("funding_auto_maturity_flag", "ftp_apply_enabled")
 FUNDING_ACTIONS = ("repay", "process_due", "draw", "set_limit")
+# Administrator text commands that move money, shares or ledger balances (managers/admin_commands_manager.py).
+MONEY_COMMANDS = ("잔고수정", "법인잔고수정", "기본소득", "양도", "법인청산", "자본변경", "증자", "특별배당실시", "합병", "분할", "액면분할병합",
+                  "국가삭제", "ELS취소")
+# National commands run as the treasury; only the free transfer lets the administrator choose who receives the money.
+NATIONAL_MONEY_COMMANDS = ("송금",)
 # Every action key the gate can return (the static test checks that server.py routes them through the gate).
 HIGH_RISK_ACTIONS = (
-    "db.update", "db.delete", "accounting_close.write", "user.role", "user.cash",
+    "db.insert", "db.update", "db.delete", "accounting_close.write", "user.role", "user.cash", "user.web_password",
     "prudential_parameter.set", "funding.repay", "funding.process_due", "funding.draw", "funding.set_limit",
-    "ftp_rate.apply", "approval.switch_off",
+    "ftp_rate.apply", "ftp_rate.revert", "approval.switch_off", "command.money", "national.transfer", "treasury.set",
+    "country.delete", "product.terminate", "court.approve", "company.transfer", "company.capital", "company_journal.write",
+    "liquidity.provision", "recovery_waterfall.post", "guarantor.claim", "deposit_insurance_fund.write", "loan.chargeoff",
 )
+# A screen's own replay token (``ui-<uuid>``, new on every click): not part of what the second administrator approves.
+CLIENT_REPLAY_TOKEN = re.compile(r"ui-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 _CURRENT = threading.local()
@@ -43,9 +54,13 @@ def risk_action(path, payload):
     if not isinstance(payload, dict):
         return None
     action = payload.get("action")
-    if path.startswith("/internal/admin/db/tables/") and "/rows/" in path:
-        return "db.delete" if path.endswith("/delete") else "db.update"
-    if path == "/internal/admin/accounting-close":
+    if path.startswith("/internal/admin/db/tables/"):
+        if path.endswith("/rows"):
+            return "db.insert"
+        if "/rows/" in path:
+            return "db.delete" if path.endswith("/delete") else "db.update"
+        return None
+    if path in ("/internal/admin/accounting-close", "/internal/admin/bank-journal/close", "/internal/admin/bank-journal/reconstruct-wallet"):
         return "accounting_close.write"
     if path.startswith("/internal/admin/user/") and path.count("/") == 4 and isinstance(payload.get("changes"), dict):
         # the administrator UI sends the edit as {"changes": {...}}
@@ -62,16 +77,54 @@ def risk_action(path, payload):
             return "prudential_parameter.set"
         if action == "ftp_rate_apply":
             return "ftp_rate.apply"
+        if action == "ftp_rate_revert":
+            return "ftp_rate.revert"
+        if action in ("loan_charge_off", "loan_chargeoff_recovery"):
+            return "loan.chargeoff"
         return None
     if path == "/internal/admin/funding" and action in FUNDING_ACTIONS:
         return f"funding.{action}"
     if path == "/internal/admin/approvals" and action == "set_switch" and payload.get("enabled") is False:
         return "approval.switch_off"
+    if path == "/internal/admin/commands":
+        # normalised exactly as the handlers do, so "$잔고수정" is the same command
+        command = str(payload.get("command", "")).strip().removeprefix("$")
+        if payload.get("national"):
+            return "national.transfer" if command in NATIONAL_MONEY_COMMANDS else None
+        return "command.money" if command in MONEY_COMMANDS else None
+    if path == "/internal/admin/recovery-waterfall":
+        return "recovery_waterfall.post"
+    if path == "/internal/admin/guarantor":
+        return "guarantor.claim" if action == "claim" else None
+    if path == "/internal/admin/deposit-insurance-fund":
+        return "deposit_insurance_fund.write"
+    if path == "/internal/admin/liquidity":
+        return "liquidity.provision" if action == "provision" else None
+    parts = path.split("/")[3:]
+    if not path.startswith("/internal/admin/") or len(parts) < 2:
+        return None
+    area, rest = parts[0], parts[1:]
+    if area == "user" and len(rest) == 2 and rest[1] == "web":
+        return "user.web_password" if action == "password" else None     # a reset password would let one administrator act as the approver
+    if area == "countries" and len(rest) == 1:
+        return {"treasury": "treasury.set", "delete": "country.delete"}.get(str(action))
+    if area == "products" and len(rest) == 2 and rest[1] == "status":
+        return "product.terminate" if payload.get("terminate") is True else None
+    if area == "court" and len(rest) == 1:
+        return "court.approve" if payload.get("status") == "approved" else None
+    if area == "companies":
+        if len(rest) == 1 and rest[0] not in ("identity", "login"):
+            return "company.transfer" if str(payload.get("command", "")) in NATIONAL_MONEY_COMMANDS else None
+        if len(rest) == 2 and rest[1] == "share-actions":
+            return "company.capital" if action == "issue_shares" else None
+        if len(rest) == 2 and rest[1] == "journal":
+            return "company_journal.write" if action in ("entry", "reverse", "close") else None
     return None
 
 
 def payload_hash(path, payload):
-    body = {key: value for key, value in payload.items() if key != "approvalId"}
+    body = {key: value for key, value in payload.items()
+            if key != "approvalId" and not (key == "eventKey" and isinstance(value, str) and CLIENT_REPLAY_TOKEN.fullmatch(value))}
     text = json.dumps({"path": path, "payload": body}, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -91,6 +144,19 @@ def _is_admin(conn, user_id):
     return str(user_id) in active_admins(conn)
 
 
+def _open_request(conn, actor, key, digest, now):
+    """The requester's newest unused, unexpired request for exactly this write that is still waiting or validly approved."""
+    rows = conn.execute(
+        "SELECT r.request_id,d.decision,d.approver_id FROM admin_approval_requests r "
+        "LEFT JOIN admin_approval_decisions d ON d.request_id=r.request_id LEFT JOIN admin_approval_uses u ON u.request_id=r.request_id "
+        "WHERE r.requester_id=? AND r.action_key=? AND r.payload_hash=? AND r.expires_epoch>=? AND u.request_id IS NULL "
+        "ORDER BY r.request_id DESC", (str(actor), key, digest, now)).fetchall()
+    for row in rows:
+        if row["decision"] is None or (row["decision"] == "approve" and row["approver_id"] != str(actor) and _is_admin(conn, row["approver_id"])):
+            return int(row["request_id"]), row["decision"]
+    return None
+
+
 def gate(conn, actor, path, payload, now=None):
     """``("ok", None)`` when the write may proceed without a second person, ``("ok", id)`` with the approval id to consume when it may
     proceed with one, ``("needs", id)`` after recording a new request when an approval is required and not yet given (the caller must
@@ -103,6 +169,12 @@ def gate(conn, actor, path, payload, now=None):
         return ("ok", None)
     now = time.time() if now is None else now
     digest = payload_hash(path, payload)
+    if approval_id is None:
+        found = _open_request(conn, actor, key, digest, now)
+        if found and found[1] is None:
+            return ("needs", found[0])
+        if found:
+            approval_id = found[0]
     if approval_id is None:
         cursor = conn.execute(
             "INSERT INTO admin_approval_requests(action_key,payload_hash,summary,requester_id,reason,created_epoch,expires_epoch) "

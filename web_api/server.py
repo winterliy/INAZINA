@@ -916,6 +916,7 @@ def create_country_account(actor_id, country_id, password):
                 "VALUES(?,?,?,?,?)", (user_id, salt, digest, now, now),
             )
             cash = connection.execute("SELECT cash FROM users WHERE user_id=?", (user_id,)).fetchone()[0]
+    audit_admin_access(actor_id, "web.country_account_create", {"user_id": user_id, "nationality": nationality})
     return {"countryId": user_id, "userId": user_id, "cash": int(cash or 0), "status": "active"}
 
 
@@ -2698,6 +2699,8 @@ def run_national_command(actor, payload):
     except (KeyError, InvalidOperation, sqlite3.IntegrityError) as exc:
         raise ValueError(str(exc) or "명령어를 처리하지 못했습니다.") from exc
     _read_cache.invalidate()
+    audit_admin_access(actor, "national_command", {"command": command, "values": {
+        field["label"]: "***" if "비밀번호" in field["label"] else value for field, value in zip(fields, values)}})
     return str(result or "완료했습니다.")
 
 
@@ -2720,7 +2723,9 @@ def admin_command_catalog():
 # Tables the dashboard must never expose or edit: credentials, the audit trail
 # itself, and per-user web state.
 DB_EDITOR_HIDDEN = {"web_auth_credentials", "admin_audit", "admin_audit_delete_grant", "web_chart_drawings",
-                    "web_order_requests"}
+                    "web_order_requests",
+                    # approval evidence and login sessions: editing them would forge a second administrator
+                    "admin_approval_requests", "admin_approval_decisions", "admin_approval_uses", "admin_role_changes", "oidc_store"}
 DB_EDITOR_PAGE_SIZE = 50
 DB_VALUE_TYPES = (str, int, float, type(None))
 # Secrets stay hidden in the editor and the audit trail; they can still be overwritten.
@@ -4757,6 +4762,7 @@ def run_admin_command(actor, payload):
     except (KeyError, InvalidOperation, sqlite3.IntegrityError) as exc:
         raise ValueError(str(exc) or "명령어를 처리하지 못했습니다.") from exc
     _read_cache.invalidate()
+    audit_admin_access(actor, "admin_command", {"command": command, "arguments": arguments[:500]})
     with connect_readonly() as connection:
         currency = _configured_base_currency(connection)
     return str(result or "완료했습니다.").replace("기준 통화", currency).replace("기준통화", currency)
