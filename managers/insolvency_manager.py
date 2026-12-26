@@ -38,7 +38,7 @@ DEFAULTS = {
 }
 FIELDS = tuple(DEFAULTS)
 # 국가별로 켜는 선택 동작(기본 꺼짐). insolvency_policies 와 따로 둡니다.
-RECOVERY_FLAGS = ("chargeoff_dividend", "block_overdraft_draw")
+RECOVERY_FLAGS = ("chargeoff_dividend_mode", "block_overdraft_draw")
 
 
 def ensure_tables(conn):
@@ -59,7 +59,7 @@ def ensure_tables(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS insolvency_restrictions (
         user_id TEXT PRIMARY KEY, loan_ban_until INTEGER NOT NULL DEFAULT 0, last_discharge_epoch INTEGER)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS insolvency_recovery_policies (
-        nationality TEXT PRIMARY KEY, chargeoff_dividend INTEGER NOT NULL DEFAULT 0, block_overdraft_draw INTEGER NOT NULL DEFAULT 0,
+        nationality TEXT PRIMARY KEY, chargeoff_dividend_mode INTEGER NOT NULL DEFAULT 0, block_overdraft_draw INTEGER NOT NULL DEFAULT 0,
         updated_by TEXT, updated_epoch INTEGER)""")
     conn.execute("""CREATE TABLE IF NOT EXISTS insolvency_dividends (
         filing_id INTEGER PRIMARY KEY, currency_code TEXT NOT NULL,
@@ -149,10 +149,10 @@ def set_policy(conn, actor, nationality, values):
         raise ValueError("선택 동작은 켬(true) 또는 끔(false)만 저장할 수 있습니다.")
     if flags:
         merged = {**recovery_policy(conn, nationality), **flags}
-        conn.execute("INSERT INTO insolvency_recovery_policies(nationality,chargeoff_dividend,block_overdraft_draw,updated_by,updated_epoch) "
-                     "VALUES (?,?,?,?,?) ON CONFLICT(nationality) DO UPDATE SET chargeoff_dividend=excluded.chargeoff_dividend,"
+        conn.execute("INSERT INTO insolvency_recovery_policies(nationality,chargeoff_dividend_mode,block_overdraft_draw,updated_by,updated_epoch) "
+                     "VALUES (?,?,?,?,?) ON CONFLICT(nationality) DO UPDATE SET chargeoff_dividend_mode=excluded.chargeoff_dividend_mode,"
                      "block_overdraft_draw=excluded.block_overdraft_draw,updated_by=excluded.updated_by,updated_epoch=excluded.updated_epoch",
-                     (str(nationality), int(merged["chargeoff_dividend"]), int(merged["block_overdraft_draw"]), str(actor), int(time.time())))
+                     (str(nationality), int(merged["chargeoff_dividend_mode"]), int(merged["block_overdraft_draw"]), str(actor), int(time.time())))
         if not values:          # only switches: leave the numeric policy row (and its "custom" mark) alone
             return {**policy(conn, nationality), **merged}
     current = policy(conn, nationality)
@@ -292,6 +292,11 @@ class InsolvencyManager:
             last = conn.execute("SELECT last_discharge_epoch FROM insolvency_restrictions WHERE user_id=?", (user_id,)).fetchone()
             if last and last[0] and last[0] > time.time() - pol["rediscard_days"] * DAY:
                 raise ValueError(f"최근 {int(pol['rediscard_days'])}일 안에 면책받은 기록이 있어 인가할 수 없습니다.")
+            # Refuse before anything is sold: the dividend posting takes at most 50 claims.
+            if (filing["kind"] == "bankruptcy" and recovery_policy(conn, nationality[0])["chargeoff_dividend_mode"]
+                    and conn.execute("SELECT COUNT(*) FROM loans WHERE user_id=? AND status='charged_off' AND charged_off_balance_minor_units>0",
+                                     (user_id,)).fetchone()[0] > 50):
+                raise ValueError("상각 대출이 50건을 넘어 자동 배당할 수 없습니다.")
         if filing["kind"] == "bankruptcy":
             return self._approve_bankruptcy(actor, filing, user_id, pol)
         return self._approve_rehabilitation(actor, filing, user_id, pol)
@@ -311,7 +316,7 @@ class InsolvencyManager:
         dividend = 0
         with self.db.atomic() as conn:          # record, wallet debit and bank journals together, before the live loans are repaid
             nationality = conn.execute("SELECT nationality FROM users WHERE user_id=?", (user_id,)).fetchone()[0]
-            if recovery_policy(conn, nationality)["chargeoff_dividend"]:
+            if recovery_policy(conn, nationality)["chargeoff_dividend_mode"]:
                 dividend = chargeoff_dividend(conn, filing_id=filing["filing_id"], user_id=user_id, exempt=exempt, actor=actor,
                                               now=int(time.time()))
         with self.db.readonly() as conn:
@@ -384,7 +389,7 @@ class InsolvencyManager:
 
     def _installment(self, case, now):
         user_id = case["user_id"]
-        with self.db.readonly() as conn:
+        with self.db.atomic() as conn:          # policy() creates its tables if missing, which a read-only connection refuses
             row = conn.execute("SELECT nationality FROM users WHERE user_id=?", (user_id,)).fetchone()
             pol = policy(conn, row[0] if row else "")
             cash = CurrencyManager.balance(conn, user_id, case["currency"])

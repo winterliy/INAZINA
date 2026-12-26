@@ -316,3 +316,17 @@ class AprDisplayLookupTests(unittest.TestCase):
         self.assertEqual(self.loans()[0]["estimatedApr"], 5.095)        # no fee: 5% for 90 days, compounded to a year (cash-flow IRR)
         self.db.products.execute("UPDATE liability SET origination_fee_percent=1 WHERE product_code='LN1'")
         self.assertGreater(self.loans()[0]["estimatedApr"], 8.0)        # a 1% fee over 90 days adds about 4 points a year
+
+    def test_the_estimate_for_an_instalment_loan_matches_the_signed_apr(self):
+        from managers.bank_manager import BankManager
+        with self.db.atomic() as conn:
+            rules.add_rule(conn, nationality="낙원", customer_type="*", product_type="loan", effective_epoch=0, apr_display="required",
+                           actor="admin", now=int(time.time()) - 5)
+        self.db.products.execute("UPDATE liability SET amortization_type='annuity',payment_frequency_days=30,origination_fee_percent=1,"
+                                 "quote_currency='NWX' WHERE product_code='LN1'")
+        ok, message = BankManager(self.db).apply_loan("citizen", "LN1", 50000)
+        self.assertTrue(ok, message)
+        signed = self.db.accounts.execute_one("SELECT contract_rate,contract_apr FROM loans WHERE product_code='LN1'")
+        estimate = self.loans()[0]["estimatedApr"]
+        # the signed rate may carry a borrower adjustment; the APR moves with it, so compare the spread over the rate
+        self.assertAlmostEqual(estimate - 5, signed["contract_apr"] - signed["contract_rate"], delta=0.5)

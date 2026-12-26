@@ -28,6 +28,12 @@ class InsolvencyExemptAmountTests(unittest.TestCase):
         unclassified = [row for row in audit["unclassified"] if row.get("source_table") == "insolvency_policies"]
         self.assertEqual(unclassified, [])
 
+    def test_the_optional_switch_and_dividend_tables_need_no_exemption(self):
+        with self.db.atomic() as conn:
+            insolvency_manager.ensure_tables(conn)
+            audit = audit_amount_field_coverage(conn)
+        self.assertEqual([row for row in audit["unclassified"] if str(row.get("source_table", "")).startswith("insolvency_")], [])
+
     def test_the_exemption_says_why(self):
         with self.db.readonly() as conn:
             row = conn.execute("SELECT reason FROM financial_amount_field_exemptions "

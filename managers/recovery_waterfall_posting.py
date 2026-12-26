@@ -20,8 +20,8 @@ SAFE = 9007199254740991
 def ensure_tables(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS recovery_waterfall_events (
         event_key TEXT PRIMARY KEY, user_id TEXT NOT NULL, currency_code TEXT NOT NULL,
-        proceeds_minor_units INTEGER NOT NULL CHECK(typeof(proceeds_minor_units)='integer' AND proceeds_minor_units>0),
-        allocated_minor_units INTEGER NOT NULL CHECK(typeof(allocated_minor_units)='integer' AND allocated_minor_units>=0),
+        proceeds_minor_units BIGINT NOT NULL CHECK(typeof(proceeds_minor_units)='integer' AND proceeds_minor_units>0),
+        allocated_minor_units BIGINT NOT NULL CHECK(typeof(allocated_minor_units)='integer' AND allocated_minor_units>=0),
         claims_json TEXT NOT NULL, allocations_json TEXT NOT NULL, actor_id TEXT NOT NULL, created_epoch INTEGER NOT NULL)""")
     for operation in ("UPDATE", "DELETE"):
         conn.execute(f"""CREATE TRIGGER IF NOT EXISTS trg_recovery_waterfall_events_{operation.lower()}

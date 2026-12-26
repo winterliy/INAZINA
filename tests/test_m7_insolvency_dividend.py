@@ -32,7 +32,7 @@ class DividendTests(unittest.TestCase):
             CreditRiskManager.charge_off_loan(conn, loan_id=self.loans["LOLD"], event_key="old", actor_id="admin")
             values = {"exempt_amount": 100}
             if on:
-                values["chargeoff_dividend"] = True
+                values["chargeoff_dividend_mode"] = True
             set_policy(conn, "admin", "낙원", values)
 
     def approve(self):
@@ -88,6 +88,32 @@ class DividendTests(unittest.TestCase):
         self.db.accounts.execute("UPDATE loans SET principal=50000,outstanding_balance=50000 WHERE product_code='LLIVE'")
         self.approve()
         self.assertEqual(self.db.accounts.execute_one("SELECT debt_units FROM insolvency_cases WHERE filing_id=7")[0], 50000 * 1000000)
+
+    def test_a_due_rehabilitation_instalment_is_collected(self):
+        self.prepare(on=False)
+        InsolvencyManager(self.bot).approve("admin", {"filing_id": 8, "user_id": "debtor", "kind": "rehabilitation", "weeks": 20})
+        self.db.accounts.execute("UPDATE insolvency_cases SET next_due_epoch=1")
+        self.assertEqual([n["event"] for n in InsolvencyManager(self.bot).process_due()], ["paid"])
+        self.assertEqual(self.db.accounts.execute_one("SELECT weeks_paid FROM insolvency_cases WHERE filing_id=8")[0], 1)
+
+    def test_too_many_charged_off_loans_are_refused_before_anything_is_touched(self):
+        self.prepare(on=True)
+        for index in range(50):
+            self.db.accounts.execute("INSERT INTO loans(user_id,product_code,principal,outstanding_balance,status,quote_currency,charged_off_balance,charged_off_balance_minor_units) "
+                                     "VALUES ('debtor',?,1,0,'charged_off','NWX',1,1)", (f"OLD{index}",))
+        with patch.object(InsolvencyManager, "_approve_bankruptcy") as run, self.assertRaisesRegex(ValueError, "50건"):
+            self.approve()
+        run.assert_not_called()
+
+    def test_recovery_amounts_above_32_bits_are_stored(self):
+        from managers import guarantor_recovery
+        with self.db.atomic() as conn:
+            recovery_waterfall_posting.ensure_tables(conn)
+            guarantor_recovery.ensure_tables(conn)
+            conn.execute("INSERT INTO recovery_waterfall_events VALUES ('big-key-1','u','NWX',5000000000,5000000000,'[]','{}','a',1)")
+            conn.execute("INSERT INTO loan_guarantees(loan_id,guarantor_user_id,currency_code,max_minor_units,created_by,created_epoch) "
+                         "VALUES (1,'g','NWX',5000000000,'a',1)")
+            conn.execute("INSERT INTO loan_guarantor_payments VALUES ('big-key-2',1,1,'g',5000000000,'a',1)")
 
     def test_a_failed_posting_leaves_no_record_and_no_debit(self):
         self.prepare(on=True)

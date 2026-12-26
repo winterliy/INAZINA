@@ -14,11 +14,11 @@ SAFE = 9007199254740991
 def ensure_tables(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS loan_guarantees (
         guarantee_id INTEGER PRIMARY KEY AUTOINCREMENT, loan_id INTEGER NOT NULL, guarantor_user_id TEXT NOT NULL, currency_code TEXT NOT NULL,
-        max_minor_units INTEGER NOT NULL CHECK(typeof(max_minor_units)='integer' AND max_minor_units>0),
+        max_minor_units BIGINT NOT NULL CHECK(typeof(max_minor_units)='integer' AND max_minor_units>0),
         created_by TEXT NOT NULL, created_epoch INTEGER NOT NULL, UNIQUE(loan_id,guarantor_user_id))""")
     conn.execute("""CREATE TABLE IF NOT EXISTS loan_guarantor_payments (
         event_key TEXT PRIMARY KEY, guarantee_id INTEGER NOT NULL, loan_id INTEGER NOT NULL, guarantor_user_id TEXT NOT NULL,
-        amount_minor_units INTEGER NOT NULL CHECK(typeof(amount_minor_units)='integer' AND amount_minor_units>0),
+        amount_minor_units BIGINT NOT NULL CHECK(typeof(amount_minor_units)='integer' AND amount_minor_units>0),
         actor_id TEXT NOT NULL, created_epoch INTEGER NOT NULL)""")
     for table in ("loan_guarantees", "loan_guarantor_payments"):
         for operation in ("UPDATE", "DELETE"):

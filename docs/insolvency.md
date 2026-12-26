@@ -37,10 +37,10 @@
 
 | 키 | 켜면 |
 |---|---|
-| `chargeoff_dividend` | 파산 인가 때 **신청 전에 이미 상각된** 본국 통화 대출도 배당에 참여합니다. |
+| `chargeoff_dividend_mode` | 파산 인가 때 **신청 전에 이미 상각된** 본국 통화 대출도 배당에 참여합니다. |
 | `block_overdraft_draw` | 회생 변제 중이거나 면책 후 대출 금지 기간이면 마이너스통장에서 새로 빌릴 수 없습니다. |
 
-예: `{"values": {"chargeoff_dividend": true}}`
+예: `{"values": {"chargeoff_dividend_mode": true}}`
 
 ### 상각 채권 배당
 - 배당 가능 현금(현금 − 면제재산)을 살아 있는 대출 잔액과 상각 잔액에 **같은 순위**로 비례 배분합니다.
@@ -50,6 +50,9 @@
   중간에 실패해 다시 인가해도 상각 채권 배당은 다시 지급하지 않습니다.
 - 상각 채권의 **남은 잔액은 면책하지 않습니다**(기존과 같음). 면책 여부와 보증인 책임은 결정이 필요합니다.
 - 상각 대출이 50건을 넘으면 인가를 거부합니다.
+
+## 2026-12-27에 고친 결함
+- 회생 주간 변제가 PostgreSQL에서 `cannot execute CREATE TABLE in a read-only transaction`으로 매번 실패해(로그만 남음) 걷히지 않았습니다. 지금은 걷힙니다.
 
 ## 알려진 결함 (2026-12-27 확인)
 - 기존 DB의 `insolvency_cases` 금액 열(`debt_units`·`plan_units`·`weekly_units`·`paid_units`)은 32비트라 본국 통화 약 2,147을 넘는 대출의
