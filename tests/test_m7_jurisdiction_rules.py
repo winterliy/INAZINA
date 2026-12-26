@@ -306,9 +306,13 @@ class AprDisplayLookupTests(unittest.TestCase):
 
     def test_no_rule_means_no_apr_setting(self):
         self.assertEqual([row["aprDisplay"] for row in self.loans()], [None])
+        self.assertNotIn("estimatedApr", self.loans()[0])
 
     def test_a_rule_in_force_sets_it(self):
         with self.db.atomic() as conn:
             rules.add_rule(conn, nationality="낙원", customer_type="*", product_type="loan", effective_epoch=0, apr_display="required",
                            actor="admin", now=int(time.time()) - 5)
         self.assertEqual([row["aprDisplay"] for row in self.loans()], ["required"])
+        self.assertEqual(self.loans()[0]["estimatedApr"], 5.095)        # no fee: 5% for 90 days, compounded to a year (cash-flow IRR)
+        self.db.products.execute("UPDATE liability SET origination_fee_percent=1 WHERE product_code='LN1'")
+        self.assertGreater(self.loans()[0]["estimatedApr"], 8.0)        # a 1% fee over 90 days adds about 4 points a year

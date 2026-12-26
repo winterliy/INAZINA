@@ -131,6 +131,7 @@ export function BankPage({ kit, userId, cash, homeCurrency, homeDigits, creditSc
           <small>{eligible ? "신청 가능" : `신용 ${product.min_credit_score}점 이상`}</small>
           <h3>{product.name}</h3>
           <p className="svc-rate">연 <b>{product.interest_rate}</b>%</p>
+          {product.aprDisplay && product.estimatedApr != null && <p className="svc-hint">예상 APR 연 {product.estimatedApr}% (수수료 포함, 광고금리 기준). 실제 APR은 계약 때 정해집니다.</p>}
           <ul><li>한도 {won(product.loan_limit)} {homeCurrency}</li><li>만기 {product.maturity_days}일</li></ul>
           <button type="button" className="svc-submit" disabled={!eligible} onClick={() => toggle({ kind: "borrow", key: product.code })}>{open?.key === product.code ? "닫기" : "대출 신청"}</button>
           {open?.kind === "borrow" && open.key === product.code && <form className="svc-inline" onSubmit={(event) => submit(event, "대출신청", { product: product.code, amount: form.amount ?? "" })}>

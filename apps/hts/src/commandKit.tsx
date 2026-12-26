@@ -11,7 +11,7 @@ export type Command = { name: string; group: string; description: string; guide:
 export type Option = { value: string; label: string; detail?: string };
 export type Lookups = {
   savingProducts: { code: string; name: string; interest_rate: number; deposit_amount: Money; maturity_days: number; quote_currency: string; product_kind: string; account_kind?: string | null; transaction_policy?: string; kind_terms?: Record<string, unknown> }[];
-  loanProducts: { code: string; name: string; interest_rate: number; loan_limit: Money; maturity_days: number; min_credit_score: number }[];
+  loanProducts: { code: string; name: string; interest_rate: number; loan_limit: Money; maturity_days: number; min_credit_score: number; aprDisplay?: "required" | "optional" | null; estimatedApr?: number | null }[];
   accounts: { account_number: string; product_code: string; account_type: string; quote_currency: string; balance: Money | null; balance_units: Money | null; account_kind?: string | null; kind_terms?: Record<string, unknown>; overdraft_units?: number; overdraft_limit_units?: number }[];
   loans: { loan_id: number; product_code: string; outstanding_balance: Money; quote_currency: string }[];
   futures: { code: string; name: string }[];
@@ -154,7 +154,7 @@ export function useCommands({ instruments, portfolio, orders, homeCurrency, onDo
       orders: orders.filter((order) => OPEN.has(order.status)).map((order) => ({ value: String(order.order_id), label: `#${order.order_id} ${order.asset_code} ${order.side === "buy" ? "매수" : "매도"}`, detail: `${number(order.limit_price)} × 잔량 ${number(order.remaining_quantity)}` })),
       accounts: (lookups?.accounts ?? []).map((account) => ({ value: account.account_number, label: `${account.account_type === "currency_saving" ? "외환통장" : "통장"} ${account.product_code}`, detail: `${number(accountBalance(account))} ${account.quote_currency}` })),
       saving_products: (lookups?.savingProducts ?? []).map((item) => ({ value: item.code, label: `${item.product_kind === "currency_saving" ? "외환통장" : "저축"} · ${item.name}`, detail: item.product_kind === "currency_saving" ? `${item.quote_currency} · 연 ${item.interest_rate}%` : `연 ${item.interest_rate}% · 최소 ${number(item.deposit_amount)} · ${item.maturity_days}일` })),
-      loan_products: (lookups?.loanProducts ?? []).map((item) => ({ value: item.code, label: item.name, detail: `연 ${item.interest_rate}% · 한도 ${number(item.loan_limit)} · 신용 ${item.min_credit_score}+` })),
+      loan_products: (lookups?.loanProducts ?? []).map((item) => ({ value: item.code, label: item.name, detail: `연 ${item.interest_rate}%${item.aprDisplay && item.estimatedApr != null ? ` · 예상 APR ${item.estimatedApr}%` : ""} · 한도 ${number(item.loan_limit)} · 신용 ${item.min_credit_score}+` })),
       loans: (lookups?.loans ?? []).map((loan) => ({ value: String(loan.loan_id), label: `대출 #${loan.loan_id} · ${loan.product_code}`, detail: `잔액 ${number(loan.outstanding_balance)} ${loan.quote_currency}` })),
       futures: (lookups?.futures ?? []).map((item) => ({ value: item.code, label: item.name })),
       countries: (lookups?.countries ?? []).map((country) => ({ value: country, label: country })),

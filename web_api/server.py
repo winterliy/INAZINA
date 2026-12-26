@@ -4699,6 +4699,25 @@ def _with_kind_terms(row):
     return row
 
 
+def _estimated_apr(connection, product_code, now):
+    """APR at the product's advertised rate and fees (estimatedApr). An estimate: the signed rate and APR are fixed at the contract."""
+    from managers.bank_manager import BankManager
+    from managers.rate_manager import RateManager
+    row = connection.execute("SELECT interest_rate,maturity_days,payment_frequency_days,amortization_type,day_count_convention,"
+                             "origination_fee_percent,mandatory_cost_percent FROM liability WHERE product_code=?", (product_code,)).fetchone()
+    principal = Decimal(1_000_000)
+    fee = principal * (Decimal(str(row["origination_fee_percent"] or 0)) + Decimal(str(row["mandatory_cost_percent"] or 0))) / 100
+    if fee >= principal:
+        return None
+    days, every = int(row["maturity_days"] or 365), int(row["payment_frequency_days"] or 30)
+    dues = [now + day * 86400 for day in [*range(every, days, every), days]]
+    schedule = BankManager._loan_cashflows(principal, row["interest_rate"], days, every, row["amortization_type"],
+                                           row["day_count_convention"], now, dues, 2)
+    return round(RateManager.annual_percentage_rate(
+        row["interest_rate"], fee, principal - fee, days, principal=principal,
+        cashflows=[(day, part + interest) for day, part, interest in schedule] or None), 3)
+
+
 def user_lookups(user):
     """Choices for the HTS command forms: products, the user's accounts and loans, countries."""
     trader = trading_user_id(user["userId"])
@@ -4709,7 +4728,7 @@ def user_lookups(user):
         apr_display = apr_display_for(connection, user["userId"], epoch=int(time.time())) if _table_exists(connection, "jurisdiction_rate_rules") else None
         return {
             "savingProducts": [_with_kind_terms(row) for row in rows("SELECT product_code AS code,name,interest_rate,deposit_amount,maturity_days,quote_currency,product_kind,account_kind,kind_terms,transaction_policy FROM saving WHERE status='active' ORDER BY product_kind,name")],
-            "loanProducts": [{**row, "aprDisplay": apr_display} for row in rows("SELECT product_code AS code,name,interest_rate,loan_limit,maturity_days,min_credit_score,quote_currency FROM liability WHERE status='active' AND issuer<>'국립정책금융공사' ORDER BY name")],
+            "loanProducts": [{**row, "aprDisplay": apr_display, **({"estimatedApr": _estimated_apr(connection, row["code"], int(time.time()))} if apr_display else {})} for row in rows("SELECT product_code AS code,name,interest_rate,loan_limit,maturity_days,min_credit_score,quote_currency FROM liability WHERE status='active' AND issuer<>'국립정책금융공사' ORDER BY name")],
             "accounts": [_masked(_with_kind_terms(row)) for row in rows("SELECT account_number,product_code,account_type,quote_currency,balance,balance_units,principal,account_kind,kind_terms,overdraft_units,overdraft_limit_units,deferred_interest_units FROM accounts WHERE user_id=? ORDER BY account_number", (trader,))],
             "loans": rows("SELECT loan_id,product_code,outstanding_balance,quote_currency,maturity_epoch,status FROM loans WHERE user_id=? AND outstanding_balance>0 ORDER BY loan_id", (trader,)),
             "futures": rows("SELECT product_code AS code,name FROM investment WHERE product_type='stock_future' AND status='active' ORDER BY name"),
