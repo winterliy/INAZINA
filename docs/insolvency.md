@@ -30,6 +30,34 @@
 - 면책을 받으면 **재면책 금지** 기간 동안은 새 신청을 인가할 수 없습니다.
 - 배당과 회생 변제는 **본국 통화 대출**에만 적용합니다. 외화 대출은 배당 없이 면책만 됩니다.
 
+## 선택 동작 (국가별, 기본 꺼짐, 2026-12-27)
+
+`insolvency_recovery_policies` 테이블에 국가별로 저장합니다. 행이 없으면 둘 다 꺼짐이고 동작은 기존과 같습니다.
+켜고 끄는 화면은 없고 `POST /api/admin/court/policies/{국가명}`에 값을 보냅니다(감사 기록 `court.policy`).
+
+| 키 | 켜면 |
+|---|---|
+| `chargeoff_dividend` | 파산 인가 때 **신청 전에 이미 상각된** 본국 통화 대출도 배당에 참여합니다. |
+| `block_overdraft_draw` | 회생 변제 중이거나 면책 후 대출 금지 기간이면 마이너스통장에서 새로 빌릴 수 없습니다. |
+
+예: `{"values": {"chargeoff_dividend": true}}`
+
+### 상각 채권 배당
+- 배당 가능 현금(현금 − 면제재산)을 살아 있는 대출 잔액과 상각 잔액에 **같은 순위**로 비례 배분합니다.
+- 상각 채권 몫은 회수 배분 전기(`recovery_waterfall_events`, 키 `court:{사건}:dividend`)로 지갑 차감·은행 분개·회수 기록을 함께 남기고,
+  `insolvency_dividends`(추가 전용, 사건당 1건)에 청구액과 지급액을 기록합니다. 이 묶음은 한 트랜잭션입니다.
+- 살아 있는 대출은 그 뒤에 기존 방식으로 갚습니다. **파산 처리 전체가 한 트랜잭션은 아닙니다**(처분·상환은 예전부터 따로 확정됩니다).
+  중간에 실패해 다시 인가해도 상각 채권 배당은 다시 지급하지 않습니다.
+- 상각 채권의 **남은 잔액은 면책하지 않습니다**(기존과 같음). 면책 여부와 보증인 책임은 결정이 필요합니다.
+- 상각 대출이 50건을 넘으면 인가를 거부합니다.
+
+## 알려진 결함 (2026-12-27 확인)
+- 기존 DB의 `insolvency_cases` 금액 열(`debt_units`·`plan_units`·`weekly_units`·`paid_units`)은 32비트라 본국 통화 약 2,147을 넘는 대출의
+  회생·파산 인가가 마지막 기록에서 `integer out of range`로 실패합니다. 새로 만드는 DB는 64비트입니다. 기존 DB는 아래를 실행해야 합니다.
+  `ALTER TABLE insolvency_cases ALTER COLUMN debt_units TYPE bigint, ALTER COLUMN plan_units TYPE bigint, ALTER COLUMN weekly_units TYPE bigint, ALTER COLUMN paid_units TYPE bigint;`
+- 면책(`_discharge_all`)은 상각 메모 잔액을 0으로 만들면서 상각 사건 기록을 남기지 않아, 면책 뒤 `charged_off_memo_balances` 대사가 불일치합니다.
+- 파산 처분은 마이너스통장 계좌를 사용액과 함께 없앱니다(배당·상각 없음).
+
 ## 확정 기본값 (2026-11-14)
 
 모든 국가에 같은 값이 적용됩니다. 대시보드에서 따로 저장한 국가만 다른 값을 씁니다.

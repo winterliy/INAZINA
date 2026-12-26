@@ -104,6 +104,8 @@ COLUMN_BUCKETS = {
     'hybrid_bond_events': {'bucket': 'rekey', 'columns': ['user_id'], 'staff': []},
     'insolvency_cases': {'bucket': 'block', 'columns': ['user_id'], 'staff': ['actor_id']},
     'insolvency_policies': {'bucket': 'staff', 'columns': [], 'staff': ['updated_by']},
+    'insolvency_recovery_policies': {'bucket': 'staff', 'columns': [], 'staff': ['updated_by']},
+    'insolvency_dividends': {'bucket': 'staff', 'columns': [], 'staff': ['actor_id']},
     'insolvency_restrictions': {'bucket': 'block', 'columns': ['user_id'], 'staff': []},
     'institution_funding': {'bucket': 'staff', 'columns': [], 'staff': ['counterparty', 'issuer']},
     'institution_funding_limits': {'bucket': 'staff', 'columns': [], 'staff': ['issuer', 'updated_by']},

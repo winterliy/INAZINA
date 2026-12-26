@@ -42,9 +42,12 @@ def _post(conn, account_number, currency, kind, units, now):
 
 def headroom(conn, account_number):
     """Units still available to borrow (0 for any other kind)."""
-    row = conn.execute("SELECT account_kind,overdraft_units,overdraft_limit_units FROM accounts WHERE account_number=?",
+    row = conn.execute("SELECT account_kind,overdraft_units,overdraft_limit_units,user_id FROM accounts WHERE account_number=?",
                        (account_number,)).fetchone()
     if not row or row["account_kind"] != "combined":
+        return 0
+    from managers.insolvency_manager import overdraft_blocked
+    if overdraft_blocked(conn, row["user_id"]):     # off unless the member's country switches it on
         return 0
     return max(0, int(row["overdraft_limit_units"]) - int(row["overdraft_units"]))
 

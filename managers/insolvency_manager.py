@@ -37,6 +37,8 @@ DEFAULTS = {
     "rediscard_days": 90,             # 면책 후 다시 인가받을 수 없는 기간(일)
 }
 FIELDS = tuple(DEFAULTS)
+# 국가별로 켜는 선택 동작(기본 꺼짐). insolvency_policies 와 따로 둡니다.
+RECOVERY_FLAGS = ("chargeoff_dividend", "block_overdraft_draw")
 
 
 def ensure_tables(conn):
@@ -48,14 +50,74 @@ def ensure_tables(conn):
         user_id TEXT NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('rehabilitation','bankruptcy')),
         status TEXT NOT NULL CHECK(status IN ('active','completed','revoked','discharged')),
         currency TEXT NOT NULL, actor_id TEXT NOT NULL,
-        debt_units INTEGER NOT NULL DEFAULT 0, plan_units INTEGER NOT NULL DEFAULT 0,
-        weekly_units INTEGER NOT NULL DEFAULT 0, paid_units INTEGER NOT NULL DEFAULT 0,
+        debt_units BIGINT NOT NULL DEFAULT 0, plan_units BIGINT NOT NULL DEFAULT 0,
+        weekly_units BIGINT NOT NULL DEFAULT 0, paid_units BIGINT NOT NULL DEFAULT 0,
         weeks_total INTEGER NOT NULL DEFAULT 0, weeks_paid INTEGER NOT NULL DEFAULT 0,
         missed INTEGER NOT NULL DEFAULT 0, next_due_epoch INTEGER,
         detail TEXT NOT NULL DEFAULT '{}', created_epoch INTEGER NOT NULL, closed_epoch INTEGER)""")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_insolvency_cases_user ON insolvency_cases(user_id, status)")
     conn.execute("""CREATE TABLE IF NOT EXISTS insolvency_restrictions (
         user_id TEXT PRIMARY KEY, loan_ban_until INTEGER NOT NULL DEFAULT 0, last_discharge_epoch INTEGER)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS insolvency_recovery_policies (
+        nationality TEXT PRIMARY KEY, chargeoff_dividend INTEGER NOT NULL DEFAULT 0, block_overdraft_draw INTEGER NOT NULL DEFAULT 0,
+        updated_by TEXT, updated_epoch INTEGER)""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS insolvency_dividends (
+        filing_id INTEGER PRIMARY KEY, currency_code TEXT NOT NULL,
+        distributable_minor_units BIGINT NOT NULL, live_claim_minor_units BIGINT NOT NULL,
+        chargeoff_claim_minor_units BIGINT NOT NULL, chargeoff_paid_minor_units BIGINT NOT NULL,
+        waterfall_event_key TEXT, actor_id TEXT NOT NULL, created_epoch INTEGER NOT NULL)""")
+    for operation in ("UPDATE", "DELETE"):
+        conn.execute(f"""CREATE TRIGGER IF NOT EXISTS trg_insolvency_dividends_{operation.lower()} BEFORE {operation} ON insolvency_dividends
+            BEGIN SELECT RAISE(ABORT,'insolvency dividends are append-only'); END""")
+
+
+def recovery_policy(conn, nationality):
+    ensure_tables(conn)
+    row = conn.execute("SELECT * FROM insolvency_recovery_policies WHERE nationality=?", (str(nationality),)).fetchone()
+    return {key: bool(row and row[key]) for key in RECOVERY_FLAGS}
+
+
+def overdraft_blocked(conn, user_id):
+    """True when the member's country blocks overdraft draws and the member is under rehabilitation or a discharge loan ban."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='insolvency_recovery_policies'").fetchone():
+        return False
+    row = conn.execute("SELECT p.block_overdraft_draw FROM users u JOIN insolvency_recovery_policies p ON p.nationality=u.nationality "
+                       "WHERE u.user_id=?", (str(user_id),)).fetchone()
+    return bool(row and row[0] and loan_ban_until(conn, user_id))
+
+
+def chargeoff_dividend(conn, *, filing_id, user_id, exempt, actor, now):
+    """Bankruptcy, off by default: loans already charged off before the filing share the distributable home cash pro rata with the
+    live home loans (equal rank). Only the charged-off share is posted here, through the recovery waterfall; the live loans are then
+    repaid as before from what is left. Recorded once per filing, so a retry changes nothing. Returns SCALE units paid."""
+    from functions.recovery_waterfall import allocate_recovery
+    from managers.recovery_waterfall_posting import post_waterfall
+    home = CurrencyManager.home(conn, user_id)
+    step = 10 ** (6 - CurrencyManager.precision(conn, home))
+    prior = conn.execute("SELECT chargeoff_paid_minor_units FROM insolvency_dividends WHERE filing_id=?", (filing_id,)).fetchone()
+    if prior:
+        return int(prior[0]) * step
+    charged = [(int(r[0]), int(r[1])) for r in conn.execute(
+        "SELECT loan_id,charged_off_balance_minor_units FROM loans WHERE user_id=? AND status='charged_off' AND quote_currency=? "
+        "AND charged_off_balance_minor_units>0 ORDER BY loan_id", (str(user_id), home)).fetchall()]
+    claim = sum(units for _, units in charged)
+    if not claim:
+        return 0
+    if len(charged) > 50:
+        raise ValueError("상각 대출이 50건을 넘어 자동 배당할 수 없습니다.")
+    live = _home_debt(conn, user_id, home)[1] // step
+    budget = max(0, CurrencyManager.balance(conn, user_id, home) - exempt) // step
+    sides = [("charged", 1, claim)] + ([("live", 1, live)] if live else [])
+    share = allocate_recovery(min(budget, claim + live), sides).allocations["charged"]
+    key = f"court:{filing_id}:dividend" if share else None
+    paid = 0
+    if share:
+        paid = post_waterfall(conn, user_id=user_id, proceeds_minor_units=share, claims=[(loan, 1) for loan, _ in charged],
+                              event_key=key, actor_id=actor, now=now)["allocatedMinorUnits"]
+    conn.execute("INSERT INTO insolvency_dividends(filing_id,currency_code,distributable_minor_units,live_claim_minor_units,"
+                 "chargeoff_claim_minor_units,chargeoff_paid_minor_units,waterfall_event_key,actor_id,created_epoch) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (filing_id, home, budget, live, claim, paid, key, str(actor), now))
+    return paid * step
 
 
 def policy(conn, nationality):
@@ -73,15 +135,28 @@ def policies(conn):
     ensure_tables(conn)
     rows = conn.execute("SELECT c.nationality,c.currency_code,p.nationality FROM country_currencies c "
                         "LEFT JOIN insolvency_policies p ON p.nationality=c.nationality ORDER BY 1").fetchall()
-    return [{"nationality": r[0], "currency": r[1], "custom": r[2] is not None, **policy(conn, r[0])} for r in rows]
+    return [{"nationality": r[0], "currency": r[1], "custom": r[2] is not None, **policy(conn, r[0]), **recovery_policy(conn, r[0])}
+            for r in rows]
 
 
 def set_policy(conn, actor, nationality, values):
     ensure_tables(conn)
     if not conn.execute("SELECT 1 FROM country_currencies WHERE nationality=?", (str(nationality),)).fetchone():
         raise ValueError("국가를 찾을 수 없습니다.")
+    values = dict(values or {})
+    flags = {key: values.pop(key) for key in RECOVERY_FLAGS if key in values}
+    if any(value not in (True, False) for value in flags.values()):
+        raise ValueError("선택 동작은 켬(true) 또는 끔(false)만 저장할 수 있습니다.")
+    if flags:
+        merged = {**recovery_policy(conn, nationality), **flags}
+        conn.execute("INSERT INTO insolvency_recovery_policies(nationality,chargeoff_dividend,block_overdraft_draw,updated_by,updated_epoch) "
+                     "VALUES (?,?,?,?,?) ON CONFLICT(nationality) DO UPDATE SET chargeoff_dividend=excluded.chargeoff_dividend,"
+                     "block_overdraft_draw=excluded.block_overdraft_draw,updated_by=excluded.updated_by,updated_epoch=excluded.updated_epoch",
+                     (str(nationality), int(merged["chargeoff_dividend"]), int(merged["block_overdraft_draw"]), str(actor), int(time.time())))
+        if not values:          # only switches: leave the numeric policy row (and its "custom" mark) alone
+            return {**policy(conn, nationality), **merged}
     current = policy(conn, nationality)
-    for key, value in (values or {}).items():
+    for key, value in values.items():
         if key not in DEFAULTS:
             continue
         number = float(value)
@@ -131,25 +206,26 @@ def _units(value):
     return int((Decimal(str(value or 0)) * SCALE).to_integral_value(rounding=ROUND_CEILING))
 
 
+def _home_debt(conn, user_id, home):
+    """본국 통화 대출 목록과 합계(SCALE 단위)."""
+    loans = [(row, _units(row["outstanding_balance"])) for row in conn.execute(
+        "SELECT loan_id,product_code,outstanding_balance,quote_currency FROM loans "
+        "WHERE user_id=? AND status IN ('active','defaulted') AND outstanding_balance>0", (str(user_id),)).fetchall()
+        if (row["quote_currency"] or home) == home]
+    return loans, sum(units for _, units in loans)
+
+
 class InsolvencyManager:
     def __init__(self, bot):
         self.bot = bot
         self.db = bot.db
-
-    def _home_debt(self, conn, user_id, home):
-        """본국 통화 대출 목록과 합계(SCALE 단위)."""
-        loans = [(row, _units(row["outstanding_balance"])) for row in conn.execute(
-            "SELECT loan_id,product_code,outstanding_balance,quote_currency FROM loans "
-            "WHERE user_id=? AND status IN ('active','defaulted') AND outstanding_balance>0", (str(user_id),)).fetchall()
-            if (row["quote_currency"] or home) == home]
-        return loans, sum(units for _, units in loans)
 
     def _pay_pro_rata(self, user_id, budget):
         """budget(SCALE 단위, 본국 통화)을 본국 통화 대출에 잔액 비율로 상환. 실제 상환액 반환."""
         with self.db.readonly() as conn:
             home = CurrencyManager.home(conn, user_id)
             precision = CurrencyManager.precision(conn, home)
-            loans, total = self._home_debt(conn, user_id, home)
+            loans, total = _home_debt(conn, user_id, home)
         if budget <= 0 or total <= 0:
             return 0
         budget = min(budget, total)
@@ -231,11 +307,17 @@ class InsolvencyManager:
                 for i in portfolio["stocks"] if i.get("qty") and not i.get("is_collateral")}
         bonds = {i["holding_id"]: Decimal(str(i["market_value"])) for i in portfolio["bonds"]}
         summary = nat._liquidate(actor, user_id, unit, bonds, require_cover=False)
+        exempt = int(Decimal(str(pol["exempt_amount"])) * SCALE)
+        dividend = 0
+        with self.db.atomic() as conn:          # record, wallet debit and bank journals together, before the live loans are repaid
+            nationality = conn.execute("SELECT nationality FROM users WHERE user_id=?", (user_id,)).fetchone()[0]
+            if recovery_policy(conn, nationality)["chargeoff_dividend"]:
+                dividend = chargeoff_dividend(conn, filing_id=filing["filing_id"], user_id=user_id, exempt=exempt, actor=actor,
+                                              now=int(time.time()))
         with self.db.readonly() as conn:
             home = CurrencyManager.home(conn, user_id)
             cash = CurrencyManager.balance(conn, user_id, home)
-            _, debt = self._home_debt(conn, user_id, home)
-        exempt = int(Decimal(str(pol["exempt_amount"])) * SCALE)
+            _, debt = _home_debt(conn, user_id, home)
         paid = self._pay_pro_rata(user_id, max(0, cash - exempt))
         now = int(time.time())
         with self.db.atomic() as conn:
@@ -244,11 +326,13 @@ class InsolvencyManager:
             self._score(conn, user_id, actor, pol["bankruptcy_score"], f"파산 면책 제{filing['filing_id']}호")
             conn.execute("INSERT INTO insolvency_cases(filing_id,user_id,kind,status,currency,actor_id,debt_units,paid_units,"
                          "detail,created_epoch,closed_epoch) VALUES (?,?,'bankruptcy','discharged',?,?,?,?,?,?,?)",
-                         (filing["filing_id"], user_id, home, str(actor), debt, paid,
-                          json.dumps({"liquidated": summary, "discharged": discharged, "exempt": exempt, "banUntil": until}),
+                         (filing["filing_id"], user_id, home, str(actor), debt, paid + dividend,
+                          json.dumps({"liquidated": summary, "discharged": discharged, "exempt": exempt, "banUntil": until,
+                                      **({"chargeoffDividend": dividend} if dividend else {})}),
                           now, now))
         return (f"자산 {(summary['sold'] + summary['accounts']) / SCALE:,.0f} {home} 처분, 채권자 배당 {paid / SCALE:,.0f} {home}, "
-                f"대출 {len(discharged)}건 면책, 신용점수 {int(pol['bankruptcy_score'])}점 이하, "
+                + (f"상각 채권 배당 {dividend / SCALE:,.0f} {home}, " if dividend else "")
+                + f"대출 {len(discharged)}건 면책, 신용점수 {int(pol['bankruptcy_score'])}점 이하, "
                 f"{int(pol['bankruptcy_ban_days'])}일간 대출 금지")
 
     def _approve_rehabilitation(self, actor, filing, user_id, pol):
@@ -259,7 +343,7 @@ class InsolvencyManager:
         weeks = max(int(pol["rehab_min_weeks"]), min(int(pol["rehab_max_weeks"]), weeks))
         with self.db.atomic() as conn:
             home = CurrencyManager.home(conn, user_id)
-            _, debt = self._home_debt(conn, user_id, home)
+            _, debt = _home_debt(conn, user_id, home)
             if debt <= 0:
                 raise ValueError("갚을 본국 통화 대출이 없어 회생을 인가할 수 없습니다.")
             # 청산가치 보장: 파산했다면 채권자가 받았을 금액(총자산 - 면제재산, 대출 한도) 이상 갚게 합니다.
