@@ -6,6 +6,8 @@
 
 | ID | 통제 | 구현 위치 | 증빙 |
 |---|---|---|---|
+| C-79 | 고객 지갑 원장의 저장 잔액은 같은 지갑(회원·출처·계좌·통화) 움직임의 누적 합과 같아야 한다. 선언된 기준선 조정이 있는 지갑은 최신 조정 행부터 검사하고 그 이전 행은 고치지 않고 건수만 드러내며, 어긋나면 통합 대사가 mismatch가 되어 마감이 닫힌다 | managers/accounting_journal.py | tests/test_wallet_balance_chain.py::test_a_wallet_without_a_baseline_is_checked_from_its_first_row, tests/test_wallet_balance_chain.py::test_rows_before_a_declared_baseline_are_accepted_and_later_breaks_are_not, tests/test_wallet_balance_chain.py::test_restarting_does_not_seed_a_second_opening_row |
+| C-80 | 국가 통화·통화 소수 자릿수를 바꿔도 다른 국가 회원의 cash 잔액은 다시 환산되지 않고, 시민에게 cash 잔고가 있는 국가의 통화는 관리자 화면에서 바꿀 수 없다 | database/currency_db.py, managers/admin_control_manager.py | tests/test_wallet_balance_chain.py::test_one_country_changing_currency_does_not_rescale_another_countrys_cash, tests/test_wallet_balance_chain.py::test_admin_cannot_repoint_a_country_currency_while_its_citizens_hold_cash |
 | C-01 | 불균형·분개선 없는 공통 분개는 통합 대사에서 실패로 드러난다 | managers/accounting_journal.py | tests/test_financial_close_control.py::test_unbalanced_and_lineless_entries_in_any_scope_fail_the_close |
 | C-75 | 사용자 상품 목록의 APR 표시 값은 사용자 국가의 계약일 규칙(`apr_display`)에서만 오고 규칙이 없으면 비어 있다 | functions/jurisdiction_rules.py | tests/test_m7_jurisdiction_rules.py::test_no_rule_means_no_apr_setting, tests/test_m7_jurisdiction_rules.py::test_a_rule_in_force_sets_it |
 | C-77 | 사용자 상품 목록의 예상 APR은 APR 표시 규칙이 있을 때만 광고금리·수수료로 계산해 싣고(계약 APR이 아닌 추정치), 규칙이 없으면 응답에 항목이 없다 | web_api/server.py | tests/test_m7_jurisdiction_rules.py::test_no_rule_means_no_apr_setting, tests/test_m7_jurisdiction_rules.py::test_a_rule_in_force_sets_it |

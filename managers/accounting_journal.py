@@ -1619,6 +1619,31 @@ class AccountingJournal:
         return rebuilt
 
     @staticmethod
+    def wallet_balance_chain(conn):
+        """Read-only: each wallet row's stored balance must equal the running sum of that wallet's movements.
+
+        A wallet with a declared baseline adjustment is checked from the latest adjustment on: that row restates the
+        running sum to the live balance, and the older rows it explains stay as they were written (counted, not
+        corrected). A wallet without one is checked from its first row."""
+        rows = conn.execute("""SELECT entry_id,user_id,source_type,source_account,currency_code,balance_minor_units,
+                running_minor_units,COALESCE(anchor,0) anchor FROM (
+            SELECT w.entry_id,w.user_id,w.source_type,w.source_account,w.currency_code,w.balance_minor_units,
+                SUM(w.delta_minor_units) OVER (PARTITION BY w.user_id,w.source_type,w.source_account,w.currency_code
+                    ORDER BY w.entry_id) running_minor_units,
+                MAX(a.wallet_entry_id) OVER (PARTITION BY w.user_id,w.source_type,w.source_account,w.currency_code) anchor
+            FROM customer_wallet_ledger w
+            LEFT JOIN customer_wallet_baseline_adjustments a ON a.wallet_entry_id=w.entry_id
+        ) chain WHERE balance_minor_units<>running_minor_units ORDER BY entry_id""").fetchall()
+        gaps = [row for row in rows if int(row["entry_id"]) >= int(row["anchor"])]
+        return {"balance_chain_gaps": len(gaps), "balance_chain_baselined_rows": len(rows) - len(gaps),
+                "balance_chain_samples": [
+                    {"entry_id": int(row["entry_id"]), "user_id": str(row["user_id"]),
+                     "source_type": str(row["source_type"]), "source_account": str(row["source_account"]),
+                     "currency_code": str(row["currency_code"]),
+                     "balance_minor_units": int(row["balance_minor_units"]),
+                     "running_minor_units": int(row["running_minor_units"])} for row in gaps[:100]]}
+
+    @staticmethod
     def reconcile_subledgers(conn):
         """Compare native rows/lines with common postings; never repair gaps silently."""
         checks = []
@@ -2232,8 +2257,9 @@ class AccountingJournal:
               OR b.event_type<>'deposit_close' OR b.status<>'posted'
               OR b.reference_key<>'account:'||a.account_number OR b.currency_code<>a.currency_code
               OR b.decimal_places<>a.decimal_places OR COALESCE(lines.debit,0)<>a.amount_minor_units""").fetchone()[0])
+        chain = AccountingJournal.wallet_balance_chain(conn)
         status = ("matched" if wallet == common and gaps == 0 and orphan_balance_gaps == 0 and posting_gaps == 0
-                  and legacy_closure_gaps == 0
+                  and legacy_closure_gaps == 0 and chain["balance_chain_gaps"] == 0
                   else "mismatch")
         baseline_adjustments = int(conn.execute(
             "SELECT COUNT(*) FROM customer_wallet_baseline_adjustments").fetchone()[0])
@@ -2244,6 +2270,7 @@ class AccountingJournal:
                        "orphan_balance_gaps": orphan_balance_gaps,
                        "orphan_balances": orphan_balances,
                        "legacy_closure_gaps": legacy_closure_gaps,
+                       **chain,
                        "missing_entries": wallet-common,
                        "status": status})
         fund_rows = conn.execute("""SELECT entry_id,product_code,event,amount,balance,

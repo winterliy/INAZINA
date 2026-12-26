@@ -2074,6 +2074,10 @@ class CurrencyDB(DBManager):
               "JOIN currencies c ON c.code=n.currency_code WHERE n.nationality={who})")
     FACTOR = "(CASE {places} WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)"
 
+    # Quoted on purpose: a bare `users.` is a legacy schema qualifier that the SQL layer strips, which left
+    # `n.nationality=nationality` (always true) and scaled every wallet by the most precise currency of any country.
+    OUTER_NATIONALITY = '"users".nationality'
+
     def _ensure_cash_minor(self):
         """Wallet cash is stored exactly as an integer of the home currency's minor unit.
 
@@ -2105,7 +2109,7 @@ class CurrencyDB(DBManager):
         self.execute("DROP TRIGGER IF EXISTS trg_currency_places_rescale")
         self.execute("DROP TRIGGER IF EXISTS trg_users_nationality_rescale")
         currency_precision_factor = self.FACTOR.format(
-            places=self.PLACES.format(who="users.nationality"))
+            places=self.PLACES.format(who=self.OUTER_NATIONALITY))
         self.execute(f"""CREATE TRIGGER trg_currency_places_rescale AFTER UPDATE OF decimal_places ON currencies
             WHEN NEW.decimal_places IS NOT OLD.decimal_places
             BEGIN UPDATE users SET cash_minor=CAST(ROUND(COALESCE(users.cash,0) *
@@ -2116,7 +2120,7 @@ class CurrencyDB(DBManager):
             BEGIN UPDATE users SET cash_minor=CAST(ROUND(COALESCE(NEW.cash,0) * {factor}) AS INTEGER)
                   WHERE user_id=NEW.user_id; END""")
         user_precision_factor = self.FACTOR.format(
-            places=self.PLACES.format(who="users.nationality"))
+            places=self.PLACES.format(who=self.OUTER_NATIONALITY))
         rescale = (f"UPDATE users SET cash_minor=CAST(ROUND(COALESCE(users.cash,0) * "
                    f"{user_precision_factor}) AS INTEGER) "
                    "WHERE users.nationality=NEW.nationality;")

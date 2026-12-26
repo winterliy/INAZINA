@@ -814,6 +814,12 @@ class AdminControlManager:
                 owner=values.get('parent_company_code',merged.get('parent_company_code')) if share_class=='preferred' else code
                 conn.execute('INSERT OR IGNORE INTO issuer_cash_accounts(company_code) VALUES (?)',(owner,))
             if category=='currency' and extra.get('nationality'):
+                # Wallet cash is denominated by nationality: repointing the currency would reread it at face value.
+                previous = conn.execute("SELECT currency_code FROM country_currencies WHERE nationality=?",
+                                        (str(extra['nationality']),)).fetchone()
+                if (previous[0] if previous else base_currency_code(conn)) != code and conn.execute(
+                        "SELECT 1 FROM users WHERE nationality=? AND cash_minor<>0 LIMIT 1", (str(extra['nationality']),)).fetchone():
+                    raise ValueError('이 국적의 지갑에 cash 잔고가 있어 국적 통화를 바꿀 수 없습니다. 먼저 0으로 정산해주세요.')
                 conn.execute("INSERT INTO country_currencies(nationality,currency_code) VALUES (?,?) "
                              "ON CONFLICT(nationality) DO UPDATE SET currency_code=excluded.currency_code",(str(extra['nationality']),code))
             if category=='indexfund' and 'fund_category' in extra:

@@ -710,14 +710,14 @@ END $$;
 CREATE TRIGGER "trg_country_credit_scenario_seed" AFTER INSERT ON "country_currencies" FOR EACH ROW EXECUTE FUNCTION "trg_country_credit_scenario_seed_fn"();
 CREATE OR REPLACE FUNCTION "trg_country_currency_insert_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    UPDATE users SET cash_minor = TRUNC(ROUND(CAST((COALESCE(cash, 0) * (CASE (SELECT COALESCE(MAX(c.decimal_places), 0) FROM country_currencies AS n JOIN currencies AS c ON c.code = n.currency_code WHERE n.nationality = nationality) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))) WHERE nationality = NEW.nationality;
+    UPDATE users SET cash_minor = TRUNC(ROUND(CAST((COALESCE(cash, 0) * (CASE (SELECT COALESCE(MAX(c.decimal_places), 0) FROM country_currencies AS n JOIN currencies AS c ON c.code = n.currency_code WHERE n.nationality = "users".nationality) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))) WHERE nationality = NEW.nationality;
     RETURN NULL;
 END $$;
 CREATE TRIGGER "trg_country_currency_insert" AFTER INSERT ON "country_currencies" FOR EACH ROW EXECUTE FUNCTION "trg_country_currency_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_country_currency_update_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF (NEW.currency_code IS DISTINCT FROM OLD.currency_code) THEN
-        UPDATE users SET cash_minor = TRUNC(ROUND(CAST((COALESCE(cash, 0) * (CASE (SELECT COALESCE(MAX(c.decimal_places), 0) FROM country_currencies AS n JOIN currencies AS c ON c.code = n.currency_code WHERE n.nationality = nationality) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))) WHERE nationality = NEW.nationality;
+        UPDATE users SET cash_minor = TRUNC(ROUND(CAST((COALESCE(cash, 0) * (CASE (SELECT COALESCE(MAX(c.decimal_places), 0) FROM country_currencies AS n JOIN currencies AS c ON c.code = n.currency_code WHERE n.nationality = "users".nationality) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))) WHERE nationality = NEW.nationality;
     END IF;
     RETURN NULL;
 END $$;
@@ -901,7 +901,7 @@ CREATE TRIGGER "trg_currency_default_tax_transactions_currency_code" BEFORE INSE
 CREATE OR REPLACE FUNCTION "trg_currency_places_rescale_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF ((NEW.decimal_places IS DISTINCT FROM OLD.decimal_places) AND (NOT NEW.decimal_places IS NOT DISTINCT FROM OLD.decimal_places)) THEN
-        UPDATE users SET cash_minor = TRUNC(ROUND(CAST((COALESCE(cash, 0) * (CASE (SELECT COALESCE(MAX(c.decimal_places), 0) FROM country_currencies AS n JOIN currencies AS c ON c.code = n.currency_code WHERE n.nationality = nationality) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))) WHERE nationality IN (SELECT nationality FROM country_currencies WHERE currency_code = NEW.code);
+        UPDATE users SET cash_minor = TRUNC(ROUND(CAST((COALESCE(cash, 0) * (CASE (SELECT COALESCE(MAX(c.decimal_places), 0) FROM country_currencies AS n JOIN currencies AS c ON c.code = n.currency_code WHERE n.nationality = "users".nationality) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))) WHERE nationality IN (SELECT nationality FROM country_currencies WHERE currency_code = NEW.code);
     END IF;
     RETURN NULL;
 END $$;
