@@ -86,7 +86,7 @@ def _calls(node):
 def _audited(names, depth=3, seen=None):
     seen = seen if seen is not None else set()
     for name in names:
-        if name in seen or name not in FUNCS:
+        if name in seen or name not in FUNCS or name == "domain":   # domain() only builds the managers; reaching it proves nothing
             continue
         seen.add(name)
         text = ast.get_source_segment(SOURCE, FUNCS[name]).lower()
@@ -119,26 +119,46 @@ def post_units():
             grouped = grouped.orelse[0] if len(grouped.orelse) == 1 else None
 
 
-def action_names(route):
-    """The ``action == "x"`` / ``action in (...)`` values a route with several actions dispatches on."""
-    post = next(h for h in handler_functions() if h.name == "do_POST")
-    branch = next(b for b, _ in admin_routes(post) if route_name(b) == route)
+def action_names(where):
+    """The ``action == "x"`` / ``action in (...)`` values that a route or an action function dispatches on."""
+    if where in FUNCS:
+        branch = FUNCS[where]
+    else:
+        post = next(h for h in handler_functions() if h.name == "do_POST")
+        branch = next(b for b, _ in admin_routes(post) if route_name(b) == where)
     names = set()
     for node in ast.walk(branch):
-        if isinstance(node, ast.Compare) and isinstance(node.left, ast.Name) and node.left.id == "action":
+        if isinstance(node, ast.Compare) and ast.unparse(node.left) in ("action", "payload.get('action')"):
             names.update(strings(node.comparators[0]))
         if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "shapes" and isinstance(node.value, ast.Dict):
             names.update(key.value for key in node.value.keys)
     return names
 
 
+# Sub-routes whose audit row is written outside server.py: name -> (file, text that writes it).
+AUDITED_IN_MANAGER = {
+    "parts == ['companies', 'identity']": ("functions/admin_prefix.py", "'national.login'"),
+    "len(parts) == 2 and parts[0] == 'companies'": ("functions/company_actions.py", 'bot.admin_control._audit(conn, actor, "company." + command'),
+    "len(parts) == 2 and parts[0] == 'warnings'": ("managers/trading_warning_manager.py", '"warning.set"'),
+    "len(parts) == 2 and parts[0] == 'naturalization'": ("managers/naturalization_manager.py", 'f"naturalization.{status}"'),
+}
+
+
+def _leaves_evidence(statements):
+    module = ast.Module(body=statements, type_ignores=[])
+    return any(marker in ast.unparse(module).lower() for marker in AUDIT_MARKERS) or _audited(_calls(module))
+
+
 def test_each_admin_sub_route_leaves_its_own_audit_evidence():
-    missing = []
-    for name, body in post_units():
-        module = ast.Module(body=body, type_ignores=[])
-        if not any(marker in ast.unparse(module).lower() for marker in AUDIT_MARKERS) and not _audited(_calls(module)):
-            missing.append(name)
+    missing = [name for name, body in post_units() if name not in AUDITED_IN_MANAGER and not _leaves_evidence(body)]
     assert not missing, f"admin write without audit evidence: {missing}"
+    for name, (path, text) in AUDITED_IN_MANAGER.items():
+        assert text in (SERVER.parents[1] / path).read_text(encoding="utf-8"), (name, path)
+
+
+def test_reaching_the_domain_objects_is_not_audit_evidence():
+    assert not _leaves_evidence(ast.parse("domain().market_session.control(actor, action)").body)
+    assert _leaves_evidence(ast.parse("audit_admin_access(actor, 'x', {})").body)
 
 
 # Admin writes that do NOT need a second administrator (functions/admin_approval.py lists the ones that do). A new route, sub-route,
@@ -200,6 +220,9 @@ ACTIONS = {
         "contract_rate_reset_preview": False, "charged_off_waterfall_preview": False, "recovery_waterfall_preview": False,
         "recovery_curve_preview": False, "prudential_parameter_set": True, "ftp_rate_apply": True, "ftp_rate_revert": True,
         "loan_charge_off": True, "loan_chargeoff_recovery": True},
+    "/internal/admin/guarantor": {"register": False, "claim": True},
+    "/internal/admin/deposit-insurance-fund": {"set_backstop_policy": True, "cover_shortfall": True, "set_policy": True,
+                                               "collect_premium": True, "record_payouts": True},
     "/internal/admin/funding": {"set_limit": True, "draw": True, "repay": True, "process_due": True},
 }
 
@@ -240,10 +263,31 @@ def test_every_text_command_is_classified():
     assert not set(MONEY_COMMANDS) & NOT_MONEY_COMMANDS
 
 
+# Action functions behind a route: function -> (a path that reaches it, {action: needs a second person}).
+FUNCTION_ACTIONS = {
+    "admin_country_action": ("/internal/admin/countries/n", {"create": False, "delete": True, "rates": False, "market_rate": False,
+                                                             "macro_indicators": False, "treasury": True}),
+    "admin_company_share_action": ("/internal/admin/companies/c/share-actions",
+                                   {"retire_issuance": False, "issue_shares": True, "record_resolution": False, "execute": True}),
+    "admin_company_journal_action": ("/internal/admin/companies/c/journal",
+                                     {"entry": True, "reverse": True, "configure": False, "estimate": False, "close": True}),
+    "liquidity_action": ("/internal/admin/liquidity", {"add": False, "remove": False, "profile": False, "strategy": False, "enable": False,
+                                                       "provision": True}),
+}
+
+
+def test_every_action_behind_an_action_function_is_classified():
+    from functions.admin_approval import risk_action
+    for function, (path, expected) in FUNCTION_ACTIONS.items():
+        assert action_names(function) == set(expected), (function, action_names(function) ^ set(expected))
+        for action, high in expected.items():
+            assert bool(risk_action(path, {"action": action})) is high, (function, action)
+
+
 def test_web_text_commands_are_audited_and_passwords_are_masked():
     for name, action in (("run_admin_command", "admin_command"), ("run_national_command", "national_command")):
         text = ast.get_source_segment(SOURCE, FUNCS[name])
-        assert f'audit_admin_access(actor, "{action}"' in text, name
+        assert f'else "{action}"' in text and "audit_admin_access(actor, kind," in text, name
     assert '"***" if "비밀번호"' in ast.get_source_segment(SOURCE, FUNCS["run_national_command"])
 
 

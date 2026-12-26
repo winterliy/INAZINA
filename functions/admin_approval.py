@@ -15,6 +15,7 @@ import json
 import re
 import threading
 import time
+from urllib.parse import unquote
 
 from functions.admin_access import BOOTSTRAP_ADMIN_IDS
 from functions.admin_audit import record_admin_audit
@@ -100,7 +101,7 @@ def risk_action(path, payload):
         return "deposit_insurance_fund.write"
     if path == "/internal/admin/liquidity":
         return "liquidity.provision" if action == "provision" else None
-    parts = path.split("/")[3:]
+    parts = [unquote(part) for part in path.split("/")[3:]]     # the handler decodes each segment the same way
     if not path.startswith("/internal/admin/") or len(parts) < 2:
         return None
     area, rest = parts[0], parts[1:]
@@ -116,15 +117,20 @@ def risk_action(path, payload):
         if len(rest) == 1 and rest[0] not in ("identity", "login"):
             return "company.transfer" if str(payload.get("command", "")) in NATIONAL_MONEY_COMMANDS else None
         if len(rest) == 2 and rest[1] == "share-actions":
-            return "company.capital" if action == "issue_shares" else None
+            # "execute" splits or merges the shares, the same operation as the 액면분할병합 command
+            return "company.capital" if action in ("issue_shares", "execute") else None
         if len(rest) == 2 and rest[1] == "journal":
             return "company_journal.write" if action in ("entry", "reverse", "close") else None
     return None
 
 
 def payload_hash(path, payload):
+    # A new password is never hashed: the digest is stored and audited, so it could be guessed offline. The second
+    # administrator approves "reset this user's password", not its value.
+    secret = "password" if path.startswith("/internal/admin/user/") else None
     body = {key: value for key, value in payload.items()
-            if key != "approvalId" and not (key == "eventKey" and isinstance(value, str) and CLIENT_REPLAY_TOKEN.fullmatch(value))}
+            if key not in ("approvalId", secret)
+            and not (key in ("eventKey", "referenceKey") and isinstance(value, str) and CLIENT_REPLAY_TOKEN.fullmatch(value))}
     text = json.dumps({"path": path, "payload": body}, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 

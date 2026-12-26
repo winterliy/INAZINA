@@ -149,6 +149,20 @@ class DualApprovalTests(unittest.TestCase):
             self.assertEqual(state, "needs")
             self.assertNotEqual(fresh, request_id)
 
+    def test_a_new_password_never_enters_the_stored_hash(self):
+        path = "/internal/admin/user/u/web"
+        self.assertEqual(approval.payload_hash(path, {"action": "password", "password": "First-pass-123"}),
+                         approval.payload_hash(path, {"action": "password", "password": "Other-pass-456"}))
+        self.assertNotEqual(approval.payload_hash(path, {"action": "password"}), approval.payload_hash("/internal/admin/user/v/web", {"action": "password"}))
+
+    def test_an_encoded_path_is_the_same_write(self):
+        self.assertEqual(approval.risk_action("/internal/admin/user/u/%77eb", {"action": "password"}), "user.web_password")
+
+    def test_a_screen_generated_reference_key_does_not_block_the_resend(self):
+        path = "/internal/admin/funding"
+        first, second = ({"action": "draw", "referenceKey": f"ui-{n * 8}-{n * 4}-{n * 4}-{n * 4}-{n * 12}"} for n in "12")
+        self.assertEqual(approval.payload_hash(path, first), approval.payload_hash(path, second))
+
     def test_a_key_the_administrator_typed_is_part_of_what_was_approved(self):
         path = "/internal/admin/compliance"
         self.assertNotEqual(approval.payload_hash(path, {"eventKey": "a"}), approval.payload_hash(path, {"eventKey": "b"}))

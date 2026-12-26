@@ -1946,9 +1946,11 @@ def set_market_state(actor, payload):
     action = payload.get("action") if isinstance(payload, dict) else None
     if action not in actions:
         raise ValueError("invalid_market_action")
-    return domain().market_session.control(
+    result = domain().market_session.control(
         actor, action, stage=payload.get("stage"), exchange_id=payload.get("exchangeId") or "ALL"
     )
+    audit_admin_access(actor, f"market_session.{action}", {"exchange_id": payload.get("exchangeId") or "ALL", "stage": payload.get("stage")})
+    return result
 
 
 def set_instrument_status(actor, code, payload):
@@ -2050,6 +2052,8 @@ def manage_fund(actor, code, payload=None):
     if not isinstance(payload, dict):
         raise ValueError('펀드 작업 내용을 확인해주세요.')
     action = payload.get('action')
+    if action in ('activate', 'order', 'cancel', 'rebalance'):   # recorded before the manager runs, so a refused attempt shows too
+        audit_admin_access(actor, f"fund.{action}", {"code": code, **{key: value for key, value in payload.items() if key != 'action'}})
     if action == 'activate' and set(payload) <= {'action', 'expectedFunding'}:
         success, message = manager.activate(actor, code, expected_funding=payload.get('expectedFunding'))
     elif action == 'order' and set(payload) == {'action', 'assetCode', 'side', 'quantity', 'price'}:
@@ -2660,6 +2664,8 @@ def admin_compliance_overview(nationality=None):
 # $도움말 is a Discord view; the dashboard shows the same pages on its own.
 # $주총 sends Discord DMs, so it is queued for the running bot (web_bot_jobs).
 NATIONAL_DISCORD_ONLY = {"도움말"}
+NATIONAL_READ_COMMANDS = {"내지갑", "내주문", "옵션체인", "내외환", "환율", "기준금리", "법정최고이자", "검색", "그래프", "호가",
+                          "전체자산확인", "국적확인", "국채목록"}
 
 
 def national_command_specs():
@@ -2699,7 +2705,8 @@ def run_national_command(actor, payload):
     except (KeyError, InvalidOperation, sqlite3.IntegrityError) as exc:
         raise ValueError(str(exc) or "명령어를 처리하지 못했습니다.") from exc
     _read_cache.invalidate()
-    audit_admin_access(actor, "national_command", {"command": command, "values": {
+    kind = "national_command.read" if command in NATIONAL_READ_COMMANDS else "national_command"   # reads are not off-hours writes
+    audit_admin_access(actor, kind, {"command": command, "values": {
         field["label"]: "***" if "비밀번호" in field["label"] else value for field, value in zip(fields, values)}})
     return str(result or "완료했습니다.")
 
@@ -4762,7 +4769,8 @@ def run_admin_command(actor, payload):
     except (KeyError, InvalidOperation, sqlite3.IntegrityError) as exc:
         raise ValueError(str(exc) or "명령어를 처리하지 못했습니다.") from exc
     _read_cache.invalidate()
-    audit_admin_access(actor, "admin_command", {"command": command, "arguments": arguments[:500]})
+    kind = "admin_command.read" if command == "복권당첨번호보기" else "admin_command"
+    audit_admin_access(actor, kind, {"command": command, "arguments": arguments[:500]})
     with connect_readonly() as connection:
         currency = _configured_base_currency(connection)
     return str(result or "완료했습니다.").replace("기준 통화", currency).replace("기준통화", currency)
@@ -4897,7 +4905,7 @@ def liquidity_action(actor, payload):
 def create_admin_event(actor, payload):
     if not isinstance(payload, dict):
         raise ValueError("invalid_event")
-    return domain().admin_manager.create_market_event(
+    result = domain().admin_manager.create_market_event(
         actor,
         payload.get("eventType"),
         payload.get("severity"),
@@ -4906,6 +4914,9 @@ def create_admin_event(actor, payload):
         target_price=payload.get("targetPrice"),
         target_percent=payload.get("targetPercent"),
     )
+    audit_admin_access(actor, "market_event.create", {key: payload.get(key) for key in
+                       ("eventType", "severity", "assetCode", "durationSeconds", "targetPrice", "targetPercent")})
+    return result
 
 
 def request_json(handler, limit=32_768):
@@ -5660,6 +5671,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not offset.isdecimal():
                         raise ValueError("invalid_offset")
                     table = unquote(path.removeprefix("/internal/admin/db/tables/"))
+                    audit_admin_access(user["userId"], "db.read", {"table": table, "search": query.get("search", [""])[0][:100], "offset": int(offset)})
                     self.send_json(200, db_rows(table, query.get("search", [""])[0], int(offset)))
             elif path.startswith("/internal/market/drawings/"):
                 user = identity(internal_user_id(self))

@@ -796,6 +796,7 @@ class WebApiTests(unittest.TestCase):
         with patch.object(server, "INTERNAL_TOKEN", "secret"), \
                 patch.object(server, "identity", return_value={"userId": "admin-1", "role": "admin"}), \
                 patch.object(server, "connect_db", return_value=nullcontext(connection)), \
+                patch("functions.admin_approval.enabled", return_value=False), \
                 patch("managers.credit_risk_manager.CreditRiskManager.charge_off_loan",
                       return_value=result) as chargeoff:
             server.Handler.do_POST(handler)
