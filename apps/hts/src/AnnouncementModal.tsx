@@ -1,3 +1,4 @@
+import { routeUrl } from "../../shared/deployment";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../shared/api";
 import { AnnouncementCard } from "./AnnouncementCard";
@@ -53,7 +54,7 @@ export function AnnouncementModal() {
       </AnnouncementCard>)}
       {error && <p className="announce-error" role="alert">{error}</p>}
       <footer>
-        <a href="/announcements">개정 안내 전체 보기</a>
+        <a href={routeUrl("/announcements")}>개정 안내 전체 보기</a>
         <button ref={confirm} type="button" className="announce-ok" onClick={() => void seen()}>확인했습니다</button>
       </footer>
     </section>

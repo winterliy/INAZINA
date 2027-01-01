@@ -1,3 +1,4 @@
+import { routeUrl } from "../../shared/deployment";
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactNode } from "react";
 
@@ -41,7 +42,7 @@ export function ExchangeHeatmap({ instruments, exchangeId, onExchangeChange, onS
   const stocks = exchangeId ? exchangeStocks(instruments, exchangeId).slice(0, full ? 40 : 12) : [];
   const maxVolume = Math.max(...stocks.map((item) => item.volume24h), 1);
   return <section className="exchange-heatmap data-panel" aria-label="거래소별 히트맵">
-    <div className="panel-title"><div><h2>{exchangeId || "거래소"} 거래소 히트맵</h2><p>타일 크기 · 24시간 거래량 / 색상 · 24시간 변동률</p></div><div className="heatmap-heading-actions">{!full && exchangeId && <a className="heatmap-more" href={`/heatmap?exchange=${encodeURIComponent(exchangeId)}`} target="_blank" rel="noreferrer">더보기 ↗</a>}<label className="heatmap-exchange-search"><span>거래소</span><input list="heatmap-exchanges" value={query} placeholder="거래소 검색" aria-label="히트맵 거래소 검색" onChange={(event) => { const next = event.target.value.toUpperCase(); setQuery(next); const match = exchanges.find((item) => item.toUpperCase() === next); if (match) onExchangeChange?.(match); }} /><datalist id="heatmap-exchanges">{exchanges.map((item) => <option key={item} value={item} />)}</datalist></label></div></div>
+    <div className="panel-title"><div><h2>{exchangeId || "거래소"} 거래소 히트맵</h2><p>타일 크기 · 24시간 거래량 / 색상 · 24시간 변동률</p></div><div className="heatmap-heading-actions">{!full && exchangeId && <a className="heatmap-more" href={routeUrl(`/heatmap?exchange=${encodeURIComponent(exchangeId)}`)} target="_blank" rel="noreferrer">더보기 ↗</a>}<label className="heatmap-exchange-search"><span>거래소</span><input list="heatmap-exchanges" value={query} placeholder="거래소 검색" aria-label="히트맵 거래소 검색" onChange={(event) => { const next = event.target.value.toUpperCase(); setQuery(next); const match = exchanges.find((item) => item.toUpperCase() === next); if (match) onExchangeChange?.(match); }} /><datalist id="heatmap-exchanges">{exchanges.map((item) => <option key={item} value={item} />)}</datalist></label></div></div>
     {stocks.length ? <div className="exchange-heatmap-grid">{stocks.map((item) => <button type="button" key={item.code} className={`exchange-heatmap-cell ${tone(item.change24h ?? 0)}`} style={{ "--heat-size": `${1 + Math.sqrt(item.volume24h / maxVolume) * 3}` } as CSSProperties} onClick={() => onSelect?.(item.code)} title={`${item.name} · ${item.code}`}>
       <strong>{item.code}</strong><b>{formatChange(item.change24h ?? 0)}</b><small>{item.name}</small>
     </button>)}</div> : <p className="empty">선택한 거래소의 주식 데이터가 없습니다.</p>}

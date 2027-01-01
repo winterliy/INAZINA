@@ -1,3 +1,4 @@
+import { routeUrl } from "../../../shared/deployment";
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api } from "../../../shared/api";
@@ -82,7 +83,7 @@ export function BankPage({ kit, userId, cash, homeCurrency, homeDigits, creditSc
         <div><small>{depositLabel(account.quote_currency, homeCurrency, { ...lookups?.savingProducts?.find((item) => item.code === account.product_code), account_kind: account.account_kind ?? lookups?.savingProducts?.find((item) => item.code === account.product_code)?.account_kind })} · {account.product_code}</small><b className="mono">{account.account_number}</b></div>
         <strong>{won(accountBalance(account), 2)} <small>{account.quote_currency}</small></strong>
         {account.account_kind === "combined" && <p className="svc-hint">마이너스 사용 {won((account.overdraft_units ?? 0) / 1e6, 2)} / 한도 {won((account.overdraft_limit_units ?? 0) / 1e6, 2)} {account.quote_currency}</p>}
-        <div className="svc-row-actions"><a href={`/transfer`}>이체</a><button type="button" onClick={() => toggle({ kind: "close", key: account.account_number })}>해지</button></div>
+        <div className="svc-row-actions"><a href={routeUrl(`/transfer`)}>이체</a><button type="button" onClick={() => toggle({ kind: "close", key: account.account_number })}>해지</button></div>
         <WalletStatement sourceType="account" sourceAccount={account.account_number} refreshKey={statementKey} />
         {open?.kind === "close" && open.key === account.account_number && <form className="svc-inline" onSubmit={(event) => submit(event, "계좌해지", { account: account.account_number, password: form.password ?? "", destination: form.destination ?? "" })}>
           {field("password", "계좌 비밀번호", { type: "password", required: true, autoComplete: "off" })}

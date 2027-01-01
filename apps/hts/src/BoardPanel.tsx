@@ -1,3 +1,4 @@
+import { routeUrl } from "../../shared/deployment";
 import { apiUrl } from "../../shared/deployment";
 import { exactMoney, formatMoney, type Money } from "../../shared/money";
 import { alertDialog, confirmDialog, promptDialog } from "../../shared/dialogs";
@@ -305,7 +306,7 @@ export function BoardPanel({ user, initialAsset = "", onLogin, onLogout }: { use
   return <main className="board-page">
     <section className="board-modal" aria-labelledby="board-title">
       <header className="plaza-top">
-        <a className="plaza-logo" href="/board" aria-label="광장 · INAZINA 커뮤니티 첫 화면" onClick={(event) => { event.preventDefault(); setBoard(""); setCategory(null); setAsset(""); setSearch(""); setTerm(""); setPage(1); setAdminPostsBoard(""); setDraft(null); setPost(null); history.replaceState(null, "", "/board"); }}><PlazaLogo /><b id="board-title">광장</b><small>INAZINA 커뮤니티</small></a>
+        <a className="plaza-logo" href={routeUrl("/board")} aria-label="광장 · INAZINA 커뮤니티 첫 화면" onClick={(event) => { event.preventDefault(); setBoard(""); setCategory(null); setAsset(""); setSearch(""); setTerm(""); setPage(1); setAdminPostsBoard(""); setDraft(null); setPost(null); history.replaceState(null, "", "/board"); }}><PlazaLogo /><b id="board-title">광장</b><small>INAZINA 커뮤니티</small></a>
           <form className="board-search plaza-search" onSubmit={(event) => { event.preventDefault(); setTerm(search.trim()); setPage(1); }}>
             <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="제목·내용 검색" aria-label="게시글 검색" />
             <button type="submit">검색</button>
@@ -313,7 +314,7 @@ export function BoardPanel({ user, initialAsset = "", onLogin, onLogout }: { use
         <nav className="plaza-util" aria-label="계정">
           {user ? <><span className="plaza-user">{user.nickname}</span><button type="button" aria-expanded={accountOpen} onClick={() => { setAccountOpen((open) => !open); setPost(null); setDraft(null); }}>계정설정</button></> : <button type="button" onClick={onLogin}>로그인</button>}
           {user && <button type="button" onClick={onLogout}>로그아웃</button>}
-          <a href="/">나루</a>
+          <a href={routeUrl("/")}>나루</a>
         </nav>
       </header>
       {closed && <p className="board-notice">게시판은 지금 읽기만 할 수 있습니다. 글쓰기·댓글·신고는 개인정보 처리방침 개정에 따라 <b>{opensText}</b>부터 열립니다. 작성·신고 시 접속 IP가 1년간 보관됩니다.</p>}

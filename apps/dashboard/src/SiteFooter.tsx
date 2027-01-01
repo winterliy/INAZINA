@@ -17,7 +17,7 @@ export function SiteFooter({ console: admin }: { console?: FooterConsole }) {
   const external = (href: string) => outside(href) ? { target: "_blank", rel: "noopener noreferrer" } : {};
   const dot = admin?.connected ? "sv ok" : "sv";
   const port = (number: number) => `${location.protocol}//${location.hostname}:${number}/`;
-  const server = (label: string, number: number | undefined, text: string): ReactNode => number
+  const server = (label: string, number: number | undefined, text: string): ReactNode => number && import.meta.env.BASE_URL === "/"
     ? <a className={dot} href={port(number)} target="_blank" rel="noopener noreferrer" aria-label={`${text} ${number} 열기`}><i />{label} <em>:{number}</em></a>
     : <span className={dot}><i />{label}</span>;
   const tabGroups = admin ? NAV_GROUPS : [];

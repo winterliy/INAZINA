@@ -1,3 +1,4 @@
+import { routeUrl } from "../../shared/deployment";
 import { useEffect, useState } from "react";
 import { api } from "../../shared/api";
 import { daysLeft, formatAmount, type Payout } from "./notificationFormat";
@@ -23,7 +24,7 @@ export function PendingPayouts() {
         <b>{formatAmount(item.amount)} {item.currency}</b>
         <small>{item.status === "pending" ? "지급 방법 선택 대기" : `임시계좌 ${item.temp_number} 보관 중`} · 남은 기간 {daysLeft(item.expires_epoch)}일</small>
       </div>
-      <a className="pending-payout-link" href={`/payouts/${item.payout_id}`}>{item.status === "pending" ? "선택하기" : "인출하기"}</a>
+      <a className="pending-payout-link" href={routeUrl(`/payouts/${item.payout_id}`)}>{item.status === "pending" ? "선택하기" : "인출하기"}</a>
     </li>)}</ul>
   </section>;
 }

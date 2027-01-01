@@ -1,4 +1,4 @@
-import { routePath, apiUrl } from "../../shared/deployment";
+import { routePath, apiUrl, routeUrl } from "../../shared/deployment";
 import { ShopPage } from "./ShopPage";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, clearToken, onUnauthorized, signedOut, type ApiUser } from "../../shared/api";
@@ -240,13 +240,13 @@ export default function App() {
   };
   if (user?.consentRequired?.length) return <div className="stage"><Backdrop />{toast}<ConsentGate held={user.consentRequired} onLogout={() => void logout()} /></div>;
   const topbar = (here: "home" | "account" | "services") => <><header className="hts-topbar">
-    <a className="brand" href="/" aria-label="나루 홈"><Logo className="brand-logo" /></a>
+    <a className="brand" href={routeUrl("/")} aria-label="나루 홈"><Logo className="brand-logo" /></a>
     <TopSearch state={searchState} selectedCode={selectedCode} homeCurrency={homeCurrency} onChoose={chooseInstrument} onExchangeSelect={setHeatmapExchangeOverride} />
     <div className="top-actions">
       {here === "home" && <span className={`connection ${health === "연결됨" ? "ok" : health === "확인 중" ? "pending" : "bad"}`} role="img" aria-label={`API ${health}`} title={`API ${health}`}><i /></span>}
       {guest ? <button type="button" className="icon-button" onClick={requireLogin}>로그인</button> : <>
-      {!me.delegatedBy && ["admin","user"].includes(me.role) && <a className="header-action" href="/shop">상점</a>}
-      <a className="header-action account-action" href="/account" aria-current={here === "account" ? "page" : undefined}>{me.nickname} <small>{settings.htsId || "아이디 만들기"}</small></a>
+      {!me.delegatedBy && ["admin","user"].includes(me.role) && <a className="header-action" href={routeUrl("/shop")}>상점</a>}
+      <a className="header-action account-action" href={routeUrl("/account")} aria-current={here === "account" ? "page" : undefined}>{me.nickname} <small>{settings.htsId || "아이디 만들기"}</small></a>
       <NotificationBell />
       <button className="icon-button" title={me.delegatedBy ? "관리자 계정으로 돌아갑니다" : "로그아웃"} onClick={() => void logout()}>{me.delegatedBy ? "관리자로 돌아가기" : "로그아웃"}</button></>}
     </div>
@@ -257,7 +257,7 @@ export default function App() {
   if (guest && !guestCanView(routePath())) return <div className="hts-shell stage">
     <Backdrop />
     {topbar("home")}
-    <main className="guest-gate"><LoginRedirect go={requireLogin} /><a className="soft" href="/">시장 홈으로</a></main>
+    <main className="guest-gate"><LoginRedirect go={requireLogin} /><a className="soft" href={routeUrl("/")}>시장 홈으로</a></main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
   if (routePath() === "/shop" || routePath() === "/shop/") return <div className="hts-shell stage">{topbar("services")}<ShopPage /><footer className="hts-footer">© INAZINA. All rights reserved.</footer></div>;
@@ -304,7 +304,7 @@ export default function App() {
   if (routePath() === "/ownership" || routePath() === "/ownership/") return <div className="hts-shell stage ownership-window-shell">
     <Backdrop />
     <main className="ownership-window">
-      <header><div><p className="eyebrow">NARU · 나루</p><h1>보유 기업 지배구조</h1><p className="sub">보유 주식의 의결권과 지배하는 자회사 관계입니다.</p></div><a className="soft" href="/account">계정 페이지로</a></header>
+      <header><div><p className="eyebrow">NARU · 나루</p><h1>보유 기업 지배구조</h1><p className="sub">보유 주식의 의결권과 지배하는 자회사 관계입니다.</p></div><a className="soft" href={routeUrl("/account")}>계정 페이지로</a></header>
       {settings.ownershipLoading ? <div className="ownership-loading" role="status"><span className="ownership-spinner" aria-hidden="true" /><strong>보유 기업 지배구조를 불러오는 중…</strong></div> : <Suspense fallback={null}><OwnershipGraph graph={settings.ownershipGraph} fullScreen /></Suspense>}
     </main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>

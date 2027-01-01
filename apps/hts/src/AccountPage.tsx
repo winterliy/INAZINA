@@ -63,7 +63,7 @@ export function AccountPage({ me, portfolio, credit, homeCurrency, homeDigits, i
     </section>
     <section className="account-section">
       <header><h2>바로가기</h2></header>
-      <nav className="account-links">{SERVICES.map((item) => <a key={item.path} href={item.path}><b>{item.label}</b><small>{item.description}</small></a>)}</nav>
+      <nav className="account-links">{SERVICES.map((item) => <a key={item.path} href={routeUrl(item.path)}><b>{item.label}</b><small>{item.description}</small></a>)}</nav>
     </section>
     <AccountWithdrawal user={me} />
   </div>

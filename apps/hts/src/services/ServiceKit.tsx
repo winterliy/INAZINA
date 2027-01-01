@@ -1,3 +1,4 @@
+import { routeUrl } from "../../../shared/deployment";
 import type { Money } from "../../../shared/money";
 import { useEffect, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
@@ -62,6 +63,6 @@ export function ActionCard({ kit, name, title, description, submit, only, labels
 /** Sub-navigation shared by the service pages. */
 export function ServiceNav({ here }: { here: string }) {
   return <nav className="svc-nav" aria-label="서비스">
-    {SERVICES.map((item) => <a key={item.path} href={item.path} aria-current={here === item.path ? "page" : undefined}>{item.label}</a>)}
+    {SERVICES.map((item) => <a key={item.path} href={routeUrl(item.path)} aria-current={here === item.path ? "page" : undefined}>{item.label}</a>)}
   </nav>;
 }
