@@ -11,6 +11,8 @@ from contextlib import nullcontext
 from database.user_db import TREASURY_USER_ID
 from managers.stochastic_price_engine import GarchConfig
 from managers.auto_target_engine import AutoTargetConfig
+from managers.price_guard import STOCK_HALT_PRICE
+from managers.stock_halt import halt_stock
 from managers.credit_score_manager import CreditScoreManager
 from managers.rate_manager import RateManager
 from database.db_manager import DBManager
@@ -217,6 +219,10 @@ class AdminControlManager:
             if operation in {'delete','restore'}:
                 if not existing:
                     raise ValueError("종목 또는 상품을 찾을 수 없습니다.")
+                if operation == 'restore' and category == 'asset' and str(existing['type']).strip().lower() in {'stock', '주식'}:
+                    if ((existing['price'] or 0) <= STOCK_HALT_PRICE
+                            and (not existing['quote_currency'] or existing['quote_currency'] == base_currency_code(conn))):
+                        raise ValueError(f"주가를 {STOCK_HALT_PRICE:,}원 초과로 조정한 뒤 거래를 재개해주세요.")
                 if operation=='delete':
                     from managers.els_manager import ELSManager
                     ELSManager.ensure_unreferenced(conn,code)
@@ -264,7 +270,7 @@ class AdminControlManager:
             if operation=='edit' and not existing:
                 raise ValueError("수정할 코드를 찾을 수 없습니다.")
             columns = {r['name'] for r in conn.execute(f'PRAGMA table_info("{table}")')}
-            protected = {key,'created_at','created_epoch','sold_amount','writer_id','contract_id','issued_contracts','status','product_type'}
+            protected = {key,'created_at','created_epoch','sold_amount','writer_id','contract_id','issued_contracts','status','trading_status','product_type'}
             virtual = ({'nationality'} if category=='currency' else
                        {'components'} if category=='fund' else
                        {'underlying_code','underlying_per_receipt','receipt_type',
@@ -790,12 +796,23 @@ class AdminControlManager:
                          str(extra.get('home_exchange_id') or original['exchange_id'] or '')[:40] or None,
                          listing_exchange, currency, ratio, program_supply, deposited),
                     )
+            halted = False
             if operation=='create':
                 fields = ','.join(f'"{k}"' for k in values)
                 conn.execute(f'INSERT INTO "{table}" ({fields}) VALUES ({",".join("?" for _ in values)})',tuple(values.values()))
             elif values:
                 assignments = ','.join(f'"{k}"=?' for k in values)
                 conn.execute(f'UPDATE "{table}" SET {assignments} WHERE "{key}"=?',(*values.values(),code))
+                if (category in {"stock", "asset"} and price_key in values
+                        and values[price_key] <= STOCK_HALT_PRICE and values[price_key] != existing[price_key]
+                        and (category == "stock" or str(merged.get("type")).strip().lower() in {"stock", "주식"})
+                        and denomination == base_currency_code(conn)):
+                    status = existing["trading_status"] if category == "stock" else existing["status"]
+                    if status == "suspended":
+                        raise ValueError(f"거래중지 종목의 주가는 {STOCK_HALT_PRICE:,}원 초과로 조정해주세요.")
+                    halted = halt_stock(conn, code, values[price_key], int(time.time()), standalone=category == "asset")
+                    if halted:
+                        values[price_key] = STOCK_HALT_PRICE
                 if 'dividend_is_active' in values and values['dividend_is_active'] != existing['dividend_is_active']:
                     # The trigger also protects direct DB edits; restore the explicit admin schedule.
                     conn.execute(f'UPDATE "{table}" SET dividend_next_epoch=? WHERE "{key}"=?', (values['dividend_next_epoch'],code))
@@ -860,6 +877,8 @@ class AdminControlManager:
                 from managers.fund_manager import FundManager
                 FundManager.create_empty(conn, code)
             self._audit(conn,actor,f'{category}.{operation}',{'code':code,**values})
+            if halted:
+                return f"✅ {code} 주가가 하한에 도달해 {STOCK_HALT_PRICE:,}원으로 조정하고 거래를 중지했습니다."
             return '✅ 설정을 저장했습니다.'
 
     @staticmethod
@@ -940,6 +959,7 @@ class AdminControlManager:
             self.require(actor,conn)
             settings = {r['key']:r['value'] for r in conn.execute('SELECT * FROM settings')}
             allowed = {k for k in settings if k.startswith(('garch_','auto_target_'))} | {'market_volatility','market_condition','currency_exchange_fee_percent','base_rate','tax_percent','gamble_chance','gamble_return'}
+            allowed.add("stock_movement_enabled")
             if not isinstance(changes,dict) or not changes or set(changes)-allowed:
                 raise ValueError("허용된 시장·금리·세율·도박 설정 키를 입력해주세요.")
             updated = {**settings,**{k:str(v) for k,v in changes.items()}}
@@ -948,6 +968,8 @@ class AdminControlManager:
             AutoTargetConfig.from_settings(updated)
             self.bot.market_mgr._normalize_market_condition(updated.get('market_condition','normal'))
             for key,value in changes.items():
+                if key == "stock_movement_enabled" and str(value) not in {"0", "1"}:
+                    raise ValueError("stock_movement_enabled는 0 또는 1이어야 합니다.")
                 if key == 'base_rate':
                     self._number(value,-100,100)
                 if key in {'currency_exchange_fee_percent','tax_percent','gamble_chance'}:

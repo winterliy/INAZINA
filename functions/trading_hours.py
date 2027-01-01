@@ -104,6 +104,16 @@ def is_open(schedule, epoch):
     return bool(session) and session[0] <= int(epoch) < session[1]
 
 
+def session_progress(schedule, epoch):
+    """Fraction of the current regular session elapsed, or None without one."""
+    if not schedule["enabled"]:
+        return None
+    session = _session(schedule, datetime.fromtimestamp(int(epoch), KST).date())
+    if session and session[0] <= epoch < session[1]:
+        return (epoch - session[0]) / (session[1] - session[0])
+    return None
+
+
 def next_open(schedule, epoch):
     """The first session open at or after ``epoch``; None for 24-hour or never-trading schedules."""
     if not schedule["enabled"]:

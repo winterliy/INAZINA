@@ -56,16 +56,16 @@ class MarketSessionManager:
             "UNION SELECT exchange_id FROM treasury_bond_products ORDER BY exchange_id"
         ) if row['exchange_id']]
 
-    @classmethod
-    def exchange_for_asset(cls, conn, asset_code):
+    @staticmethod
+    def _asset_session(conn, asset_code):
         code = str(asset_code or "").strip()
         if not code:
             return None
-        row = conn.execute("""SELECT exchange_id FROM market_assets WHERE code=?
-            UNION ALL SELECT exchange_id FROM company WHERE company_code=?
-            UNION ALL SELECT exchange_id FROM investment WHERE product_code=?
-            UNION ALL SELECT exchange_id FROM treasury_bond_products WHERE product_code=?
-            UNION ALL SELECT COALESCE(a.exchange_id,c.exchange_id,i.exchange_id,b.exchange_id)
+        return conn.execute("""SELECT exchange_id,status AS trading_status FROM market_assets WHERE code=?
+            UNION ALL SELECT exchange_id,trading_status FROM company WHERE company_code=?
+            UNION ALL SELECT exchange_id,'active' FROM investment WHERE product_code=?
+            UNION ALL SELECT exchange_id,'active' FROM treasury_bond_products WHERE product_code=?
+            UNION ALL SELECT COALESCE(a.exchange_id,c.exchange_id,i.exchange_id,b.exchange_id),'active'
               FROM option_contracts o
               LEFT JOIN market_assets a ON a.code=o.underlying_code
               LEFT JOIN company c ON c.company_code=o.underlying_code
@@ -73,6 +73,10 @@ class MarketSessionManager:
               LEFT JOIN treasury_bond_products b ON b.product_code=o.underlying_code
               WHERE o.contract_code=?
             LIMIT 1""", (code, code, code, code, code)).fetchone()
+
+    @classmethod
+    def exchange_for_asset(cls, conn, asset_code):
+        row = cls._asset_session(conn, asset_code)
         return cls.normalize_exchange(row["exchange_id"]) if row and row["exchange_id"] else None
 
     @classmethod
@@ -227,14 +231,14 @@ class MarketSessionManager:
         if conn is None:
             with self.db.atomic(("system",)) as transaction:
                 return self.trading_error(transaction, now, asset_code=asset_code, exchange_id=exchange_id)
-        exchange_id = exchange_id or self.exchange_for_asset(conn, asset_code)
-        if exchange_id is None:
+        asset = self._asset_session(conn, asset_code) if asset_code else None
+        if asset and asset["trading_status"] == "suspended":
+            return f"❌ `{asset_code}` 종목은 거래중지 상태입니다."
+        if not exchange_id and asset and asset["exchange_id"]:
+            exchange_id = self.normalize_exchange(asset["exchange_id"])
+        if not exchange_id:
             return None
-        if conn is None:
-            with self.db.atomic(("system",)) as transaction:
-                state = self.process_conn(transaction, now, exchange_id)
-        else:
-            state = self.process_conn(conn, now, exchange_id)
+        state = self.process_conn(conn, now, exchange_id)
         return self.error_for_state(state, exchange_id)
 
     def control(self, actor_id, action, stage=None, now=None, exchange_id="ALL"):

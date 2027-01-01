@@ -1,4 +1,5 @@
 import { routePath, apiUrl } from "../../shared/deployment";
+import { ShopPage } from "./ShopPage";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, clearToken, onUnauthorized, signedOut, type ApiUser } from "../../shared/api";
 import { moneyDivide, type Money } from "../../shared/money";
@@ -244,6 +245,7 @@ export default function App() {
     <div className="top-actions">
       {here === "home" && <span className={`connection ${health === "연결됨" ? "ok" : health === "확인 중" ? "pending" : "bad"}`} role="img" aria-label={`API ${health}`} title={`API ${health}`}><i /></span>}
       {guest ? <button type="button" className="icon-button" onClick={requireLogin}>로그인</button> : <>
+      {!me.delegatedBy && ["admin","user"].includes(me.role) && <a className="header-action" href="/shop">상점</a>}
       <a className="header-action account-action" href="/account" aria-current={here === "account" ? "page" : undefined}>{me.nickname} <small>{settings.htsId || "아이디 만들기"}</small></a>
       <NotificationBell />
       <button className="icon-button" title={me.delegatedBy ? "관리자 계정으로 돌아갑니다" : "로그아웃"} onClick={() => void logout()}>{me.delegatedBy ? "관리자로 돌아가기" : "로그아웃"}</button></>}
@@ -258,6 +260,7 @@ export default function App() {
     <main className="guest-gate"><LoginRedirect go={requireLogin} /><a className="soft" href="/">시장 홈으로</a></main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
+  if (routePath() === "/shop" || routePath() === "/shop/") return <div className="hts-shell stage">{topbar("services")}<ShopPage /></div>;
   const payoutRoute = routePath().match(/^\/payouts\/(\d+)\/?$/);
   if (payoutRoute) return <div className="hts-shell stage payout-shell">
     <Backdrop />

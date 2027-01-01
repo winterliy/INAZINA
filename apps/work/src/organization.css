@@ -1,0 +1,92 @@
+.dept-view {
+  --ink: var(--text);
+  --ink2: var(--muted);
+  --surface: var(--card);
+  --canvas: var(--card);
+  --pearl: var(--bg);
+  --select: color-mix(in srgb, var(--accent) 12%, var(--card));
+}
+.dept-view .ownership-zoom-controls {
+  margin-left: auto;
+  position: static;
+  padding: 0;
+}
+.dept-view .ownership-workspace {
+  grid-template-columns: minmax(170px, 23%) minmax(0, 1fr);
+  gap: 12px;
+}
+.dept-view .sidebar-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dept-view .ownership-sidebar {
+  max-height: clamp(340px, 55dvh, 640px);
+}
+.dept-view .ownership-diagram-scroll {
+  height: clamp(340px, 55dvh, 640px);
+  max-height: none;
+  overflow: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--bg);
+}
+.dept-view .ownership-diagram-zoom-layer {
+  margin: auto;
+  overflow: clip;
+}
+.dept-view .ownership-node {
+  text-align: left;
+  color: var(--ink);
+  grid-template-columns: minmax(0, 1fr);
+}
+.dept-view .ownership-node strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.dept-view .ownership-node small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dept-view .ownership-node:hover {
+  background: var(--select);
+}
+.dept-view details {
+  margin: 0;
+}
+.dept-view .ownership-tree-company {
+  max-width: 100%;
+  min-height: 30px;
+}
+.dept-view .ownership-tree-folder > summary {
+  padding: 0;
+}
+.dept-view .ownership-tree-leaf-row {
+  padding-left: 15px;
+}
+.dept-view .ownership-tree-folder > summary::before {
+  padding: 5px 2px;
+}
+.dept-view .ownership-sidebar-toggle {
+  font-size: 13px;
+  padding: 8px 10px;
+}
+.dept-view .ownership-toolbar {
+  gap: 8px;
+}
+.dept-people {
+  padding: 14px 4px;
+}
+@container (max-width:700px) {
+  .dept-view .ownership-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dept-view .ownership-sidebar {
+    max-height: 180px;
+  }
+  .dept-view .ownership-zoom-controls {
+    margin-left: 0;
+  }
+}

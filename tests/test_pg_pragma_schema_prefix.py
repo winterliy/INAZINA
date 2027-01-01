@@ -22,9 +22,9 @@ def test_table_info_is_translated_with_or_without_a_schema_prefix(sql):
     assert "information_schema.columns" in translated[0]
 
 
-def test_the_prefix_is_dropped_and_the_table_is_looked_up_in_public():
+def test_the_prefix_is_dropped_and_the_table_is_looked_up_in_current_schema():
     sql = _pragma("PRAGMA accounts.table_info(loan_credit_support)")[0]
-    assert "c.table_schema = 'public'" in sql and "c.table_name = 'loan_credit_support'" in sql
+    assert "c.table_schema = current_schema()" in sql and "c.table_name = 'loan_credit_support'" in sql
     assert "accounts" not in sql
 
 

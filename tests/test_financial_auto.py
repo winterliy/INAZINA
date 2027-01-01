@@ -1,4 +1,5 @@
 """Automatic statement reconciliation uses sources, never fabricated earnings."""
+import time
 import unittest
 from decimal import Decimal
 import test_inazina as fixtures
@@ -62,6 +63,8 @@ class FinancialAutoTests(unittest.TestCase):
             saved['closed'] = True
             conn.execute('INSERT INTO financial_periods VALUES (?,?,?,?)',('AUTO',month(),0,json.dumps(saved)))
         self.assertEqual(CompanyAccounts.financial_report(self.db,'AUTO'), saved)
+        self.assertEqual(self.fin.refresh_estimates(), 0)
+        self.assertEqual(CompanyAccounts.financial_report(self.db,'AUTO'), saved)
 
     def test_issuance_capital_reconciles_without_revenue(self):
         self.prepare()
@@ -71,6 +74,43 @@ class FinancialAutoTests(unittest.TestCase):
         self.assertEqual(report['income']['profit'], 0)
         self.assertTrue(report['checks']['balance_sheet'])
         self.assertEqual(self.fin.report('AUTO')['entry_count'], report['entry_count'])
+
+    def test_background_estimate_replaces_only_estimated_accounts_when_actuals_arrive(self):
+        self.prepare()
+        now = int(time.time())
+        self.assertEqual(self.fin.refresh_estimates(now), 1)
+        self.assertEqual(self.fin.refresh_estimates(now + 1), 0)
+        with self.db.atomic() as conn:
+            self.fin.post(conn, 'AUTO', 'actual:test', '실제 매출',
+                          [('receivables', 50), ('revenue', -50)], now=now + 1)
+        self.assertEqual(self.fin.refresh_estimates(now + 2), 1)
+        self.assertEqual(self.fin.refresh_estimates(now + 3), 0)
+        with self.db.readonly() as conn:
+            balances = self.fin.balances(conn, 'AUTO', now + 4)
+            self.assertEqual(balances['revenue'], -50)
+            self.assertEqual(balances['receivables'], 50)
+            self.assertEqual(balances['cash'], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM financial_entries "
+                "WHERE company_code='AUTO' AND reversal_of IS NOT NULL").fetchone()[0], 1)
+
+    def test_stock_value_uses_same_currency_posted_equity_and_earnings(self):
+        self.prepare()
+        now = int(time.time())
+        with self.db.atomic() as conn:
+            self.fin.post(conn, 'AUTO', 'actual:capital', '자산',
+                          [('ppe', 20000), ('adjustment', -20000)], now=now)
+        before = self.fin.stock_values(now)['AUTO']
+        with self.db.atomic() as conn:
+            self.fin.post(conn, 'AUTO', 'actual:earnings', '실제 이익',
+                          [('receivables', 100), ('revenue', -100)], now=now)
+        self.assertGreater(self.fin.stock_values(now)['AUTO'], before)
+
+    def test_enabling_an_operating_profile_reverses_the_open_estimate(self):
+        self.prepare()
+        self.assertEqual(self.fin.refresh_estimates(), 1)
+        self.fin.configure('admin', 'AUTO', {'enabled': True, 'revenue': 100})
+        self.assertEqual(self.fin.refresh_estimates(), 0)
+        self.assertEqual(self.fin.report('AUTO')['income']['revenue'], 0)
 
     def test_company_holdings_automatically_use_cost_not_market_price(self):
         self.prepare()

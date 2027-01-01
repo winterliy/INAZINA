@@ -63,7 +63,47 @@ class RealSchemaWebApiTests(unittest.TestCase):
                              ("GOLD", side, quantity, price, now - age))
         with patch.object(server, "domain", return_value=None):
             gold = next(row for row in server.instruments() if row["code"] == "GOLD")
+            self.assertEqual(server.chart("GOLD", "1h")["instrument"], gold)
+            self.assertIsNone(server.chart("UNKNOWN", "1h"))
         self.assertEqual((gold["tradeValue24h"], gold["trades24h"], gold["volume24h"]), (520, 2, 5))
+
+    def test_one_instrument_keeps_fund_receipt_and_warning_metadata(self):
+        from unittest.mock import patch
+        self.db.companies.create_company("BASE", "Base", "Industry", 1000000, 1000, 1000, None, "EX")
+        self.db.products.register_investment("F1", "Fund", "mutual_fund", 1000, 500, 0, "Manager", "EX")
+        with self.db.atomic() as conn:
+            conn.execute("INSERT INTO fund_components(product_code,asset_code,weight,base_price) "
+                         "VALUES ('F1','BASE',1,1000)")
+            conn.execute("INSERT INTO trading_warnings(asset_code,level,reason,set_by,created_epoch) "
+                         "VALUES ('F1','warning','경고','a',1000)")
+            conn.execute("INSERT INTO depositary_receipts(dr_code,underlying_code,listing_exchange_id,"
+                         "quote_currency,underlying_per_receipt,receipt_supply,deposited_underlying_quantity) "
+                         "VALUES ('DR','BASE','EX2','NWX',1,100,100)")
+        self.db.assets.register_asset("DR", "Receipt", "EX2", 1100, "depositary_receipt", 100)
+        with patch.object(server, "domain", return_value=None):
+            full = {row["code"]: row for row in server.instruments()}
+            for code in ("F1", "DR"):
+                self.assertEqual(server.instruments(only_code=code), [full[code]])
+                self.assertEqual(server.instrument_quote(code)["price"], full[code]["price"])
+        self.assertEqual(full["F1"]["components"][0]["assetCode"], "BASE")
+        self.assertEqual(full["F1"]["warning"]["level"], "warning")
+        self.assertEqual(full["DR"]["drProgram"]["underlyingCode"], "BASE")
+
+    def test_chart_samples_the_same_points_and_endpoints_across_window_boundaries(self):
+        from managers.market_manager import MarketManager
+
+        end = 5010
+        with self.db.atomic() as conn:
+            MarketManager._write_price_history(conn, [("P", 1000 + i, i) for i in range(end)])
+        with server.connect_readonly() as conn:
+            for count in (0, 1, 1199, 1200, 1201, 2400, 2401, 4999, 5000, 5010):
+                with self.subTest(count=count):
+                    times = list(range(end - min(5000, count), end))
+                    if len(times) > 1200:
+                        sample = times[::(len(times) + 1199) // 1200]
+                        times = sample + (times[-1:] if sample[-1] != times[-1] else [])
+                    self.assertEqual(server._chart_points(conn, "P", end-count),
+                                     [{"time": t, "price": 1000+t} for t in times])
 
     def test_market_instruments_include_bond_rate_risk_metrics(self):
         from unittest.mock import patch
@@ -77,6 +117,10 @@ class RealSchemaWebApiTests(unittest.TestCase):
                          "VALUES ('TB1','Test Treasury',1000,'BOND','NWX','active',1000,5,365,180,'ACT/365',0.2,0.1,1000)")
         with patch.object(server, "domain", return_value=None):
             bond = next(row for row in server.instruments() if row["code"] == "TB1")
+            self.assertEqual(server.chart("TB1", "1d")["instrument"], bond)
+            with patch.object(server, "instruments", side_effect=AssertionError("unneeded instrument scan")):
+                self.assertEqual(server.instrument_quote("TB1")["price"], bond["price"])
+                self.assertEqual(server.book("TB1"), {"bids": [], "asks": []})
         self.assertGreater(bond["bondRisk"]["modified_duration"], 0)
         self.assertGreater(bond["bondRisk"]["dv01"], 0)
         self.assertNotIn("warning", bond)
@@ -108,6 +152,43 @@ class RealSchemaWebApiTests(unittest.TestCase):
         self.assertEqual([item["code"] for item in overview["priceFloor"]["actions"]], ["TSB"], "only the last 7 days")
         item = overview["priceFloor"]["actions"][0]
         self.assertEqual((item["name"], item["from"], item["to"]), ("The South Bank", 1.0, 100.0))
+
+    def test_floor_alert_and_admin_resume_use_the_stored_price_for_each_share_class(self):
+        import time
+        from managers.market_manager import MarketManager
+        from managers.notification_manager import NotificationManager
+        self.db.users.create_user("admin", "관리자", "낙원", 0, role="admin")
+        for code in ("CO", "PR"):
+            self.db.companies.create_company(code, code, "게임", 100000, 1000, 100, "admin", "EX")
+        self.db.companies.execute(
+            "UPDATE company SET share_class='preferred',parent_company_code='CO' WHERE company_code='PR'")
+        MarketManager(self.db).update_prices(now=int(time.time()))
+        with self.db.readonly() as conn:
+            notices = NotificationManager.list(conn, "admin")
+        self.assertCountEqual([n["payload"]["asset_code"] for n in notices if n["kind"] == "stock_floor_halt"],
+                              ["CO", "PR"])
+        self.assertEqual({p["code"] for p in server.product_list("market")
+                          if p.get("tradingStatus") == "suspended"}, {"CO", "PR"})
+        from unittest.mock import patch
+        with patch.object(server, "domain", return_value=None):
+            self.assertEqual({p["code"] for p in server.instruments() if p["status"] == "suspended"}, {"CO", "PR"})
+            frozen = server.instrument_quote("PR")
+            self.assertEqual((frozen["status"], frozen["price"]), ("suspended", 100))
+            self.assertEqual(server.chart("PR", "1d")["instrument"]["status"], "suspended")
+            with patch.object(server, "instruments", side_effect=AssertionError("unneeded instrument scan")):
+                self.assertEqual(server.book("PR"), {"bids": [], "asks": []})
+                self.assertIsNone(server.book("UNKNOWN"))
+        for code in ("CO", "PR"):
+            with self.assertRaisesRegex(ValueError, "100원"):
+                server.company_trading_status("admin", code, "active")
+            self.db.companies.update_share_price(code, 101)
+            self.assertEqual(self.db.companies.get_company(code)["trading_status"], "suspended")
+            server.company_trading_status("admin", code, "active")
+            self.assertEqual(self.db.companies.get_company(code)["trading_status"], "active")
+            with patch.object(server, "domain", return_value=None):
+                self.assertEqual(server.instrument_quote(code)["status"], "active")
+        actions = server.admin_overview()["priceFloor"]["actions"]
+        self.assertEqual({item["code"]: item["tradingStatus"] for item in actions}, {"PR": "active", "CO": "active"})
 
     def test_a_company_shows_the_companies_it_holds_even_with_one_share(self):
         # The ownership chart follows a company's shareholders. A company with none of its own (a holding company

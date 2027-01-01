@@ -32,6 +32,7 @@ export function useOrderSubmit({ selected, selectedCode, quote, pricedAt, book, 
   // is replayed by the server instead of placed twice; changed content (a new price) gets a new key.
   const orderRequest = useRef<{ signature: string; key: string } | null>(null);
   useEffect(() => { if (selected) setPrice(String(selected.price)); }, [selected?.code]);
+  useEffect(() => { if (selected?.status === "suspended") setReview(false); }, [selected?.status]);
 
   // The latest known price is whichever of the chart's last trade and the refreshed instrument list was read last.
   const quoteFresh = quote?.code === selectedCode && (!selected || quote.at >= pricedAt);
@@ -45,7 +46,7 @@ export function useOrderSubmit({ selected, selectedCode, quote, pricedAt, book, 
     return { price: levels.length ? String(levels[levels.length - 1].limit_price) : "", enough: false };
   })();
   const orderPrice = orderType === "market" ? marketEstimate.price : orderType === "current" ? String(current || "") : price;
-  const orderReady = Boolean(selected) && validMoney(orderPrice, true) && wholeNumber(quantity) && Number(quantity) > 0 && (orderType !== "market" || marketEstimate.enough);
+  const orderReady = selected?.status === "active" && validMoney(orderPrice, true) && wholeNumber(quantity) && Number(quantity) > 0 && (orderType !== "market" || marketEstimate.enough);
   const orderAmount = validMoney(orderPrice) && validMoney(quantity) ? moneyMultiply(orderPrice, quantity) : "0";
 
   async function submitOrder() {

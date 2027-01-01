@@ -1,11 +1,11 @@
-// Accounts: login, joining with an invite code, applying for approval, and the administrator's side (requests, invites, resets, withdrawals).
+// Workspace accounts and invite-only registration.
 import { createHash, randomBytes } from "node:crypto";
 import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { checkLoginId, checkPassword, clientIp, createSession, currentTokenHash, dummyHash, endAllSessions, endSession, hashPassword, limit, loginCookie, clearCookie, verifyPassword } from "./auth.ts";
 import { one, pool, rows, run } from "./db.ts";
 import { bad, HttpError, int, str, type Handler, type Member } from "./http.ts";
-import { audit, notify } from "./routes1.ts";
+import { audit } from "./routes1.ts";
 import type { IncomingMessage } from "node:http";
 
 const hash = (code: string) => createHash("sha256").update(code).digest("hex");
@@ -22,8 +22,7 @@ export const openRoutes: [string, RegExp, (ctx: OpenCtx) => Promise<unknown>][] 
     const fail = () => new HttpError(401, "invalid_credentials");
     const row = id ? await one<{ id: number; password_hash: string; status: string; locked: number; failed_logins: number }>("SELECT id,password_hash,status,(locked_until>NOW()) locked,failed_logins FROM members WHERE login_id=?", [id]) : undefined;
     if (!row) {
-      const ok = await verifyPassword(password, (await one<{ password_hash: string }>("SELECT password_hash FROM access_requests WHERE user_ref=? AND status='pending' ORDER BY id DESC LIMIT 1", [id]))?.password_hash ?? dummyHash);
-      if (ok) throw new HttpError(403, "pending_approval"); // right password, but the application is still waiting
+      await verifyPassword(password, dummyHash);
       throw fail();
     }
     if (row.locked) { await verifyPassword(password, dummyHash); throw new HttpError(429, "account_locked"); }
@@ -32,6 +31,7 @@ export const openRoutes: [string, RegExp, (ctx: OpenCtx) => Promise<unknown>][] 
       throw fail();
     }
     await run("UPDATE members SET failed_logins=0, locked_until=NULL WHERE id=?", [row.id]);
+    await audit(row.id,"login");
     return { ok: true, __cookie: loginCookie(request, await createSession(row.id)) };
   }],
   // join with an invite code: the account is created at once
@@ -46,26 +46,18 @@ export const openRoutes: [string, RegExp, (ctx: OpenCtx) => Promise<unknown>][] 
       await conn.beginTransaction();
       const [found]: any = await conn.query("SELECT id FROM invites WHERE code_hash=? AND used_at IS NULL AND expires_at>NOW() FOR UPDATE", [hash(code)]);
       if (!found[0]) { await conn.rollback(); await new Promise((r) => setTimeout(r, 800)); throw new HttpError(400, "invite_invalid"); }
-      const [taken]: any = await conn.query("SELECT 1 FROM members WHERE login_id=? UNION SELECT 1 FROM access_requests WHERE user_ref=? AND status='pending'", [id, id]);
+      const [taken]: any = await conn.query("SELECT 1 FROM members WHERE login_id=?", [id]);
       if (taken.length) { await conn.rollback(); throw new HttpError(409, "id_taken"); }
       await conn.query("UPDATE invites SET used_by_ref=?, used_at=NOW() WHERE id=?", [id, found[0].id]);
       const [created]: any = await conn.query("INSERT INTO members (user_ref,display_name,login_id,password_hash) VALUES (?,?,?,?)", [newRef(), name, id, passwordHash]);
       memberId = created.insertId;
       await conn.commit();
     } catch (error) { await conn.rollback().catch(() => {}); throw error; } finally { conn.release(); }
+    const {personalTask,automate}=await import("./services.ts");
+    await personalTask(memberId,"워크스페이스 시작하기","프로필을 등록하고 위키의 필수 문서를 읽어 주세요.");
+    await run("INSERT INTO notifications(member_id,kind,ref_id,text) SELECT ?, 'wiki',id,LEFT(CONCAT('필수 문서 · ',title),300) FROM workspace_items WHERE kind='wiki' AND title LIKE '[필수]%'",[memberId]);
+    await automate([memberId],"join",name);
     return { ok: true, __cookie: loginCookie(request, await createSession(memberId)) };
-  }],
-  // apply without a code: an administrator decides; the password is kept (hashed) until then
-  ["POST", /^\/auth\/apply$/, async ({ ip, body }) => {
-    limit(`apply:${ip}`, 5, 60 * 60_000);
-    const id = checkLoginId(body.id), password = checkPassword(body.password, id), name = str(body.name, 80, "name")!.trim();
-    if (await one("SELECT 1 FROM members WHERE login_id=?", [id])) throw new HttpError(409, "id_taken");
-    const last = await one<{ status: string; age: number }>("SELECT status, TIMESTAMPDIFF(HOUR,requested_at,NOW()) age FROM access_requests WHERE user_ref=? ORDER BY id DESC LIMIT 1", [id]);
-    if (last?.status === "pending") throw new HttpError(409, "id_taken");
-    if (last?.status === "rejected" && last.age < 24) throw new HttpError(429, "try_later");
-    const r = await run("INSERT INTO access_requests (user_ref,display_name,password_hash,message) VALUES (?,?,?,?)", [id, name, await hashPassword(password), str(body.message, 300, "message", true)]);
-    await notify((await rows<{ id: number }>("SELECT id FROM members WHERE role='admin' AND status='active'")).map((m) => m.id), "access", r.insertId, `가입 신청: ${name.slice(0, 60)}`);
-    return { ok: true };
   }],
 ];
 
@@ -106,28 +98,7 @@ export const selfRoutes: [string, RegExp, Handler][] = [
 ];
 
 export const adminAccess: [string, RegExp, Handler][] = [
-  ["GET", /^\/access\/requests$/, async () => rows("SELECT id,user_ref login_id,display_name,message,status,requested_at FROM access_requests WHERE status='pending' ORDER BY id")],
-  ["POST", /^\/access\/requests\/(\d+)\/decide$/, async ({ member, params, body }) => {
-    const id = int(params[0], "id"), approve = body.decision === "approved";
-    if (!approve && body.decision !== "rejected") throw bad("decision_invalid");
-    const conn = await pool.getConnection();
-    try {
-      await conn.beginTransaction();
-      const [found]: any = await conn.query("SELECT user_ref,display_name,password_hash FROM access_requests WHERE id=? AND status='pending' FOR UPDATE", [id]);
-      const req = found[0];
-      if (!req) { await conn.rollback(); throw new HttpError(409, "not_pending"); }
-      if (approve) {
-        const [taken]: any = await conn.query("SELECT 1 FROM members WHERE login_id=?", [req.user_ref]);
-        if (taken.length) { await conn.rollback(); throw new HttpError(409, "id_taken"); }
-        await conn.query("INSERT INTO members (user_ref,display_name,login_id,password_hash) VALUES (?,?,?,?)", [newRef(), req.display_name, req.user_ref, req.password_hash]);
-      }
-      await conn.query("UPDATE access_requests SET status=?, decided_by=?, decided_at=NOW(), password_hash=NULL WHERE id=?", [approve ? "approved" : "rejected", member.id, id]);
-      await conn.commit();
-      await audit(member.id, `access.${approve ? "approve" : "reject"}`, req.user_ref);
-    } catch (error) { await conn.rollback().catch(() => {}); throw error; } finally { conn.release(); }
-    return { ok: true };
-  }],
-  ["GET", /^\/invites$/, async () => rows("SELECT i.id,i.note,i.expires_at,i.used_at,i.used_by_ref,x.display_name created_by FROM invites i JOIN members x ON x.id=i.created_by WHERE i.created_at>DATE_SUB(NOW(), INTERVAL 30 DAY) ORDER BY i.id DESC LIMIT 50")],
+  ["GET", /^\/invites$/, async () => rows("SELECT i.id,i.note,i.created_at,i.expires_at,i.expires_at<=NOW() expired,i.used_at,i.used_by_ref,x.display_name created_by FROM invites i JOIN members x ON x.id=i.created_by WHERE i.created_at>DATE_SUB(NOW(), INTERVAL 30 DAY) ORDER BY i.id DESC LIMIT 50")],
   // the code is shown once and only its hash is stored; it works once and expires (1-14 days, default 7)
   ["POST", /^\/invites$/, async ({ member, body }) => {
     const days = Math.min(14, Math.max(1, Number(body.days ?? 7) | 0));
@@ -136,7 +107,33 @@ export const adminAccess: [string, RegExp, Handler][] = [
     await audit(member.id, "invite.create", String(r.insertId));
     return { id: r.insertId, code, days };
   }],
-  ["DELETE", /^\/invites\/(\d+)$/, async ({ params }) => { await run("DELETE FROM invites WHERE id=? AND used_at IS NULL", [int(params[0], "id")]); return { ok: true }; }],
+  ["DELETE", /^\/invites\/(\d+)$/, async ({ params, member }) => {
+    const id = int(params[0], "id");
+    const conn = await pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const [result] = await conn.execute<import("mysql2").ResultSetHeader>("DELETE FROM invites WHERE id=?", [id]);
+      if (!result.affectedRows) throw new HttpError(404, "not_found");
+      // Preserve the same change history as a deletion from the audit console.
+      const [logs] = await conn.execute<import("mysql2").RowDataPacket[]>(
+        "SELECT id FROM audit_log WHERE action='invite.create' AND target=? FOR UPDATE", [String(id)],
+      );
+      for (const log of logs) {
+        await conn.execute(
+          "INSERT INTO audit_log_changes(log_id,editor_id,operation,previous_entry) SELECT id,?,'delete',JSON_OBJECT('member_id',member_id,'at',at,'action',action,'target',target) FROM audit_log WHERE id=?",
+          [member.id, log.id],
+        );
+        await conn.execute("DELETE FROM audit_log WHERE id=?", [log.id]);
+      }
+      await conn.commit();
+      return { ok: true };
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
+  }],
   // forgot password: a temporary one is shown once and must be changed at the next sign-in; all the person's sessions end
   ["POST", /^\/members\/(\d+)\/reset-password$/, async ({ member, params }) => {
     const id = int(params[0], "id");

@@ -50,6 +50,8 @@ class ExactDecimal(Decimal):
 
 
 def native_value(value):
+    if type(value) is int and abs(value) <= JS_SAFE_INTEGER:
+        return value
     value = decimal_value(value)
     if not value.is_finite():
         raise ValueError('금액은 유한한 숫자여야 합니다.')

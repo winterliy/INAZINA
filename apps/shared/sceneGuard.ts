@@ -4,10 +4,10 @@ export const forcedMotion = () => { try { return new URLSearchParams(location.se
 export const STILL_KEY = "inazina.scene";
 /** The motion picture is for capable desktops only; phones, weak machines and software rendering get the still logo.
  *  A machine that turned out too slow is remembered (see loginScene3d's onSlow). */
-export function stillLogoOnly(): boolean {
+export function stillLogoOnly(rememberSlow = true): boolean {
   if (forcedMotion()) return false;
   try {
-    if (localStorage.getItem(STILL_KEY) === "still") return true;
+    if (rememberSlow && localStorage.getItem(STILL_KEY) === "still") return true;
   } catch { /* storage blocked: decide from the hardware alone */ }
   const nav = navigator as Navigator & { deviceMemory?: number };
   if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return true;

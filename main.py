@@ -281,6 +281,7 @@ class InazinaBot(discord.Client):
                 f"(Every {self.MARKET_UPDATE_INTERVAL_SECONDS}s)."
             )
             self.loop.create_task(self.market_update_loop(), name="market-price-worker")
+            self.loop.create_task(self.financial_update_loop(), name="financial-statement-worker")
             self.loop.create_task(self.scheduled_loan_payment_loop(), name="scheduled-loan-worker")
             self.loop.create_task(self.notification_delivery_loop(), name="notification-delivery-worker")
             self.loop.create_task(self.consent_delivery_loop(), name="consent-delivery-worker")
@@ -322,6 +323,25 @@ class InazinaBot(discord.Client):
         # Drawn prices never trade: resting orders only match other people's orders, as always.
         if added:
             print(f"Filled price history gaps for {len(added)} assets ({sum(added.values())} points).")
+
+    async def financial_update_loop(self):
+        """Refresh financial statements hourly and publish a read-only valuation snapshot."""
+        from managers.financial_manager import FinancialManager
+
+        finance = FinancialManager(self.db)
+        loop = asyncio.get_running_loop()
+        next_estimate = 0.0
+        while not self.is_closed():
+            try:
+                if loop.time() >= next_estimate:
+                    # Each issuer has its own short transaction. Holding the
+                    # shared background lock would delay ticks for the full scan.
+                    await asyncio.to_thread(finance.refresh_estimates)
+                    next_estimate = loop.time() + 3600
+                self.market_mgr.replace_stock_values(await asyncio.to_thread(finance.stock_values))
+            except Exception as exc:
+                print(f"[Financial Statement Worker] {type(exc).__name__}: {exc}")
+            await asyncio.sleep(60)
 
     async def market_update_loop(self):
         """Update prices off the Discord event loop; busy DB ticks are skipped."""

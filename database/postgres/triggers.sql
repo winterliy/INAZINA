@@ -647,23 +647,30 @@ BEGIN
 END $$;
 CREATE TRIGGER "trg_collateral_liquidation_price_minor_insert" BEFORE INSERT ON "collateral_liquidation_events" FOR EACH ROW EXECUTE FUNCTION "trg_collateral_liquidation_price_minor_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_company_currency_money_insert_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW."capital" IS NOT DISTINCT FROM NULL OR NEW."capital" <> ROUND(CAST(((COALESCE(NEW."capital", 0)) + CASE WHEN (COALESCE(NEW."capital", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."share_price" IS NOT DISTINCT FROM NULL OR NEW."share_price" <> ROUND(CAST(((COALESCE(NEW."share_price", 0)) + CASE WHEN (COALESCE(NEW."share_price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."liquidation_value_per_share" IS NOT DISTINCT FROM NULL OR NEW."liquidation_value_per_share" <> ROUND(CAST(((COALESCE(NEW."liquidation_value_per_share", 0)) + CASE WHEN (COALESCE(NEW."liquidation_value_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT)))) THEN
-        NEW."capital" := ROUND(CAST(((COALESCE(NEW."capital", 0)) + CASE WHEN (COALESCE(NEW."capital", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."share_price" := ROUND(CAST(((COALESCE(NEW."share_price", 0)) + CASE WHEN (COALESCE(NEW."share_price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."liquidation_value_per_share" := ROUND(CAST(((COALESCE(NEW."liquidation_value_per_share", 0)) + CASE WHEN (COALESCE(NEW."liquidation_value_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
+    IF NEW."capital" = TRUNC(NEW."capital") AND NEW."share_price" = TRUNC(NEW."share_price") AND NEW."liquidation_value_per_share" = TRUNC(NEW."liquidation_value_per_share") AND NEW."dividend_per_share" = TRUNC(NEW."dividend_per_share") THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW."capital" IS NOT DISTINCT FROM NULL OR NEW."capital" <> ROUND(CAST(((COALESCE(NEW."capital", 0)) + CASE WHEN (COALESCE(NEW."capital", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."share_price" IS NOT DISTINCT FROM NULL OR NEW."share_price" <> ROUND(CAST(((COALESCE(NEW."share_price", 0)) + CASE WHEN (COALESCE(NEW."share_price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."liquidation_value_per_share" IS NOT DISTINCT FROM NULL OR NEW."liquidation_value_per_share" <> ROUND(CAST(((COALESCE(NEW."liquidation_value_per_share", 0)) + CASE WHEN (COALESCE(NEW."liquidation_value_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT)))) THEN
+        NEW."capital" := ROUND(CAST(((COALESCE(NEW."capital", 0)) + CASE WHEN (COALESCE(NEW."capital", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."share_price" := ROUND(CAST(((COALESCE(NEW."share_price", 0)) + CASE WHEN (COALESCE(NEW."share_price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."liquidation_value_per_share" := ROUND(CAST(((COALESCE(NEW."liquidation_value_per_share", 0)) + CASE WHEN (COALESCE(NEW."liquidation_value_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
     END IF;
     RETURN NEW;
 END $$;
 CREATE TRIGGER "trg_company_currency_money_insert" BEFORE INSERT ON "company" FOR EACH ROW EXECUTE FUNCTION "trg_company_currency_money_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_company_currency_money_update_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.capital IS DISTINCT FROM OLD.capital OR NEW.share_price IS DISTINCT FROM OLD.share_price OR NEW.liquidation_value_per_share IS DISTINCT FROM OLD.liquidation_value_per_share OR NEW.dividend_per_share IS DISTINCT FROM OLD.dividend_per_share) AND ((NEW."capital" IS NOT DISTINCT FROM NULL OR NEW."capital" <> ROUND(CAST(((COALESCE(NEW."capital", 0)) + CASE WHEN (COALESCE(NEW."capital", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."share_price" IS NOT DISTINCT FROM NULL OR NEW."share_price" <> ROUND(CAST(((COALESCE(NEW."share_price", 0)) + CASE WHEN (COALESCE(NEW."share_price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."liquidation_value_per_share" IS NOT DISTINCT FROM NULL OR NEW."liquidation_value_per_share" <> ROUND(CAST(((COALESCE(NEW."liquidation_value_per_share", 0)) + CASE WHEN (COALESCE(NEW."liquidation_value_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))))) THEN
-        NEW."capital" := ROUND(CAST(((COALESCE(NEW."capital", 0)) + CASE WHEN (COALESCE(NEW."capital", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."share_price" := ROUND(CAST(((COALESCE(NEW."share_price", 0)) + CASE WHEN (COALESCE(NEW."share_price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."liquidation_value_per_share" := ROUND(CAST(((COALESCE(NEW."liquidation_value_per_share", 0)) + CASE WHEN (COALESCE(NEW."liquidation_value_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
+    IF NEW."capital" IS NOT DISTINCT FROM OLD."capital" AND NEW."share_price" IS NOT DISTINCT FROM OLD."share_price" AND NEW."liquidation_value_per_share" IS NOT DISTINCT FROM OLD."liquidation_value_per_share" AND NEW."dividend_per_share" IS NOT DISTINCT FROM OLD."dividend_per_share" THEN RETURN NEW; END IF;
+    IF NEW."capital" = TRUNC(NEW."capital") AND NEW."share_price" = TRUNC(NEW."share_price") AND NEW."liquidation_value_per_share" = TRUNC(NEW."liquidation_value_per_share") AND NEW."dividend_per_share" = TRUNC(NEW."dividend_per_share") THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW.capital IS DISTINCT FROM OLD.capital OR NEW.share_price IS DISTINCT FROM OLD.share_price OR NEW.liquidation_value_per_share IS DISTINCT FROM OLD.liquidation_value_per_share OR NEW.dividend_per_share IS DISTINCT FROM OLD.dividend_per_share) AND ((NEW."capital" IS NOT DISTINCT FROM NULL OR NEW."capital" <> ROUND(CAST(((COALESCE(NEW."capital", 0)) + CASE WHEN (COALESCE(NEW."capital", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."share_price" IS NOT DISTINCT FROM NULL OR NEW."share_price" <> ROUND(CAST(((COALESCE(NEW."share_price", 0)) + CASE WHEN (COALESCE(NEW."share_price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."liquidation_value_per_share" IS NOT DISTINCT FROM NULL OR NEW."liquidation_value_per_share" <> ROUND(CAST(((COALESCE(NEW."liquidation_value_per_share", 0)) + CASE WHEN (COALESCE(NEW."liquidation_value_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))))) THEN
+        NEW."capital" := ROUND(CAST(((COALESCE(NEW."capital", 0)) + CASE WHEN (COALESCE(NEW."capital", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."share_price" := ROUND(CAST(((COALESCE(NEW."share_price", 0)) + CASE WHEN (COALESCE(NEW."share_price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."liquidation_value_per_share" := ROUND(CAST(((COALESCE(NEW."liquidation_value_per_share", 0)) + CASE WHEN (COALESCE(NEW."liquidation_value_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
     END IF;
     RETURN NEW;
 END $$;
@@ -683,9 +690,12 @@ BEGIN
 END $$;
 CREATE TRIGGER "trg_company_share_price_minor_authority_legacy_insert" BEFORE INSERT ON "company" FOR EACH ROW EXECUTE FUNCTION "trg_company_share_price_minor_authority_legacy_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_company_share_price_minor_authority_legacy_update_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.share_price IS DISTINCT FROM OLD.share_price OR NEW.quote_currency IS DISTINCT FROM OLD.quote_currency) AND (NEW.share_price_minor_units <> TRUNC(ROUND(CAST((COALESCE(NEW.share_price, 0) * (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))))) THEN
-        NEW."share_price_minor_units" := TRUNC(ROUND(CAST((COALESCE(NEW.share_price, 0) * (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT)));
+    IF NEW."share_price" IS NOT DISTINCT FROM OLD."share_price" AND NEW."quote_currency" IS NOT DISTINCT FROM OLD."quote_currency" THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW.share_price IS DISTINCT FROM OLD.share_price OR NEW.quote_currency IS DISTINCT FROM OLD.quote_currency) AND (NEW.share_price_minor_units <> TRUNC(ROUND(CAST((COALESCE(NEW.share_price, 0) * (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))))) THEN
+        NEW."share_price_minor_units" := TRUNC(ROUND(CAST((COALESCE(NEW.share_price, 0) * (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT)));
     END IF;
     RETURN NEW;
 END $$;
@@ -693,9 +703,12 @@ CREATE TRIGGER "trg_company_share_price_minor_authority_legacy_update" BEFORE UP
 CREATE TRIGGER "trg_company_share_price_minor_authority_minor_guard_insert" BEFORE INSERT ON "company" FOR EACH ROW WHEN (NOT (NEW."share_price_minor_units" = TRUNC(NEW."share_price_minor_units"))) EXECUTE FUNCTION raise_abort('instrument price minor units must be an integer');
 CREATE TRIGGER "trg_company_share_price_minor_authority_minor_guar_0650d67c" BEFORE UPDATE ON "company" FOR EACH ROW WHEN ((NEW.share_price_minor_units IS DISTINCT FROM OLD.share_price_minor_units) AND (NOT (NEW."share_price_minor_units" = TRUNC(NEW."share_price_minor_units")))) EXECUTE FUNCTION raise_abort('instrument price minor units must be an integer');
 CREATE OR REPLACE FUNCTION "trg_company_share_price_minor_authority_minor_to_legacy_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.share_price_minor_units IS DISTINCT FROM OLD.share_price_minor_units) AND (NEW."share_price" <> (CAST(NEW.share_price_minor_units AS DECIMAL) / (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)))) THEN
-        NEW."share_price" := (CAST(NEW.share_price_minor_units AS DECIMAL) / (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END));
+    IF NEW."share_price_minor_units" IS NOT DISTINCT FROM OLD."share_price_minor_units" THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW.share_price_minor_units IS DISTINCT FROM OLD.share_price_minor_units) AND (NEW."share_price" <> (CAST(NEW.share_price_minor_units AS DECIMAL) / (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)))) THEN
+        NEW."share_price" := (CAST(NEW.share_price_minor_units AS DECIMAL) / (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END));
     END IF;
     RETURN NEW;
 END $$;
@@ -1378,21 +1391,28 @@ BEGIN
 END $$;
 CREATE TRIGGER "trg_insurance_payout_precision_insert" BEFORE INSERT ON "deposit_insurance_claims" FOR EACH ROW EXECUTE FUNCTION "trg_insurance_payout_precision_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_investment_currency_money_insert_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW."unit_price" IS NOT DISTINCT FROM NULL OR NEW."unit_price" <> ROUND(CAST(((COALESCE(NEW."unit_price", 0)) + CASE WHEN (COALESCE(NEW."unit_price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."face_value" IS NOT DISTINCT FROM NULL OR NEW."face_value" <> ROUND(CAST(((COALESCE(NEW."face_value", 0)) + CASE WHEN (COALESCE(NEW."face_value", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT)))) THEN
-        NEW."unit_price" := ROUND(CAST(((COALESCE(NEW."unit_price", 0)) + CASE WHEN (COALESCE(NEW."unit_price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."face_value" := ROUND(CAST(((COALESCE(NEW."face_value", 0)) + CASE WHEN (COALESCE(NEW."face_value", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
+    IF NEW."unit_price" = TRUNC(NEW."unit_price") AND NEW."face_value" = TRUNC(NEW."face_value") AND NEW."dividend_per_share" = TRUNC(NEW."dividend_per_share") THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW."unit_price" IS NOT DISTINCT FROM NULL OR NEW."unit_price" <> ROUND(CAST(((COALESCE(NEW."unit_price", 0)) + CASE WHEN (COALESCE(NEW."unit_price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."face_value" IS NOT DISTINCT FROM NULL OR NEW."face_value" <> ROUND(CAST(((COALESCE(NEW."face_value", 0)) + CASE WHEN (COALESCE(NEW."face_value", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT)))) THEN
+        NEW."unit_price" := ROUND(CAST(((COALESCE(NEW."unit_price", 0)) + CASE WHEN (COALESCE(NEW."unit_price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."face_value" := ROUND(CAST(((COALESCE(NEW."face_value", 0)) + CASE WHEN (COALESCE(NEW."face_value", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
     END IF;
     RETURN NEW;
 END $$;
 CREATE TRIGGER "trg_investment_currency_money_insert" BEFORE INSERT ON "investment" FOR EACH ROW EXECUTE FUNCTION "trg_investment_currency_money_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_investment_currency_money_update_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.unit_price IS DISTINCT FROM OLD.unit_price OR NEW.face_value IS DISTINCT FROM OLD.face_value OR NEW.dividend_per_share IS DISTINCT FROM OLD.dividend_per_share) AND ((NEW."unit_price" IS NOT DISTINCT FROM NULL OR NEW."unit_price" <> ROUND(CAST(((COALESCE(NEW."unit_price", 0)) + CASE WHEN (COALESCE(NEW."unit_price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."face_value" IS NOT DISTINCT FROM NULL OR NEW."face_value" <> ROUND(CAST(((COALESCE(NEW."face_value", 0)) + CASE WHEN (COALESCE(NEW."face_value", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))))) THEN
-        NEW."unit_price" := ROUND(CAST(((COALESCE(NEW."unit_price", 0)) + CASE WHEN (COALESCE(NEW."unit_price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."face_value" := ROUND(CAST(((COALESCE(NEW."face_value", 0)) + CASE WHEN (COALESCE(NEW."face_value", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
+    IF NEW."unit_price" IS NOT DISTINCT FROM OLD."unit_price" AND NEW."face_value" IS NOT DISTINCT FROM OLD."face_value" AND NEW."dividend_per_share" IS NOT DISTINCT FROM OLD."dividend_per_share" THEN RETURN NEW; END IF;
+    IF NEW."unit_price" = TRUNC(NEW."unit_price") AND NEW."face_value" = TRUNC(NEW."face_value") AND NEW."dividend_per_share" = TRUNC(NEW."dividend_per_share") THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW.unit_price IS DISTINCT FROM OLD.unit_price OR NEW.face_value IS DISTINCT FROM OLD.face_value OR NEW.dividend_per_share IS DISTINCT FROM OLD.dividend_per_share) AND ((NEW."unit_price" IS NOT DISTINCT FROM NULL OR NEW."unit_price" <> ROUND(CAST(((COALESCE(NEW."unit_price", 0)) + CASE WHEN (COALESCE(NEW."unit_price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."face_value" IS NOT DISTINCT FROM NULL OR NEW."face_value" <> ROUND(CAST(((COALESCE(NEW."face_value", 0)) + CASE WHEN (COALESCE(NEW."face_value", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))))) THEN
+        NEW."unit_price" := ROUND(CAST(((COALESCE(NEW."unit_price", 0)) + CASE WHEN (COALESCE(NEW."unit_price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."face_value" := ROUND(CAST(((COALESCE(NEW."face_value", 0)) + CASE WHEN (COALESCE(NEW."face_value", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
     END IF;
     RETURN NEW;
 END $$;
@@ -1412,9 +1432,12 @@ BEGIN
 END $$;
 CREATE TRIGGER "trg_investment_unit_price_minor_authority_legacy_insert" BEFORE INSERT ON "investment" FOR EACH ROW EXECUTE FUNCTION "trg_investment_unit_price_minor_authority_legacy_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_investment_unit_price_minor_authority_legacy_update_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.unit_price IS DISTINCT FROM OLD.unit_price OR NEW.quote_currency IS DISTINCT FROM OLD.quote_currency) AND (NEW.unit_price_minor_units <> TRUNC(ROUND(CAST((COALESCE(NEW.unit_price, 0) * (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))))) THEN
-        NEW."unit_price_minor_units" := TRUNC(ROUND(CAST((COALESCE(NEW.unit_price, 0) * (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT)));
+    IF NEW."unit_price" IS NOT DISTINCT FROM OLD."unit_price" AND NEW."quote_currency" IS NOT DISTINCT FROM OLD."quote_currency" THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW.unit_price IS DISTINCT FROM OLD.unit_price OR NEW.quote_currency IS DISTINCT FROM OLD.quote_currency) AND (NEW.unit_price_minor_units <> TRUNC(ROUND(CAST((COALESCE(NEW.unit_price, 0) * (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))))) THEN
+        NEW."unit_price_minor_units" := TRUNC(ROUND(CAST((COALESCE(NEW.unit_price, 0) * (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT)));
     END IF;
     RETURN NEW;
 END $$;
@@ -1422,9 +1445,12 @@ CREATE TRIGGER "trg_investment_unit_price_minor_authority_legacy_update" BEFORE 
 CREATE TRIGGER "trg_investment_unit_price_minor_authority_minor_guard_insert" BEFORE INSERT ON "investment" FOR EACH ROW WHEN (NOT (NEW."unit_price_minor_units" = TRUNC(NEW."unit_price_minor_units"))) EXECUTE FUNCTION raise_abort('instrument price minor units must be an integer');
 CREATE TRIGGER "trg_investment_unit_price_minor_authority_minor_gu_8dbdd2bc" BEFORE UPDATE ON "investment" FOR EACH ROW WHEN ((NEW.unit_price_minor_units IS DISTINCT FROM OLD.unit_price_minor_units) AND (NOT (NEW."unit_price_minor_units" = TRUNC(NEW."unit_price_minor_units")))) EXECUTE FUNCTION raise_abort('instrument price minor units must be an integer');
 CREATE OR REPLACE FUNCTION "trg_investment_unit_price_minor_authority_minor_to_legacy_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.unit_price_minor_units IS DISTINCT FROM OLD.unit_price_minor_units) AND (NEW."unit_price" <> (CAST(NEW.unit_price_minor_units AS DECIMAL) / (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)))) THEN
-        NEW."unit_price" := (CAST(NEW.unit_price_minor_units AS DECIMAL) / (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END));
+    IF NEW."unit_price_minor_units" IS NOT DISTINCT FROM OLD."unit_price_minor_units" THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW.unit_price_minor_units IS DISTINCT FROM OLD.unit_price_minor_units) AND (NEW."unit_price" <> (CAST(NEW.unit_price_minor_units AS DECIMAL) / (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)))) THEN
+        NEW."unit_price" := (CAST(NEW.unit_price_minor_units AS DECIMAL) / (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END));
     END IF;
     RETURN NEW;
 END $$;
@@ -2238,19 +2264,26 @@ CREATE TRIGGER "trg_loans_outstanding_balance_snap_insert" BEFORE INSERT ON "loa
 CREATE TRIGGER "trg_lottery_fx_settlements_delete" BEFORE DELETE ON "lottery_fx_settlements" FOR EACH ROW EXECUTE FUNCTION raise_abort('lottery fx settlements are append-only');
 CREATE TRIGGER "trg_lottery_fx_settlements_update" BEFORE UPDATE ON "lottery_fx_settlements" FOR EACH ROW EXECUTE FUNCTION raise_abort('lottery fx settlements are append-only');
 CREATE OR REPLACE FUNCTION "trg_market_assets_currency_money_insert_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW."price" IS NOT DISTINCT FROM NULL OR NEW."price" <> ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT)))) THEN
-        NEW."price" := ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
+    IF NEW."price" = TRUNC(NEW."price") AND NEW."dividend_per_share" = TRUNC(NEW."dividend_per_share") THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW."price" IS NOT DISTINCT FROM NULL OR NEW."price" <> ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT)))) THEN
+        NEW."price" := ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
     END IF;
     RETURN NEW;
 END $$;
 CREATE TRIGGER "trg_market_assets_currency_money_insert" BEFORE INSERT ON "market_assets" FOR EACH ROW EXECUTE FUNCTION "trg_market_assets_currency_money_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_market_assets_currency_money_update_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.price IS DISTINCT FROM OLD.price OR NEW.dividend_per_share IS DISTINCT FROM OLD.dividend_per_share) AND ((NEW."price" IS NOT DISTINCT FROM NULL OR NEW."price" <> ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT))))) THEN
-        NEW."price" := ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
-        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) AS INT));
+    IF NEW."price" IS NOT DISTINCT FROM OLD."price" AND NEW."dividend_per_share" IS NOT DISTINCT FROM OLD."dividend_per_share" THEN RETURN NEW; END IF;
+    IF NEW."price" = TRUNC(NEW."price") AND NEW."dividend_per_share" = TRUNC(NEW."dividend_per_share") THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW.price IS DISTINCT FROM OLD.price OR NEW.dividend_per_share IS DISTINCT FROM OLD.dividend_per_share) AND ((NEW."price" IS NOT DISTINCT FROM NULL OR NEW."price" <> ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))) OR (NEW."dividend_per_share" IS NOT DISTINCT FROM NULL OR NEW."dividend_per_share" <> ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))))) THEN
+        NEW."price" := ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
+        NEW."dividend_per_share" := ROUND(CAST(((COALESCE(NEW."dividend_per_share", 0)) + CASE WHEN (COALESCE(NEW."dividend_per_share", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
     END IF;
     RETURN NEW;
 END $$;
@@ -2270,9 +2303,12 @@ BEGIN
 END $$;
 CREATE TRIGGER "trg_market_assets_price_minor_authority_legacy_insert" BEFORE INSERT ON "market_assets" FOR EACH ROW EXECUTE FUNCTION "trg_market_assets_price_minor_authority_legacy_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_market_assets_price_minor_authority_legacy_update_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.price IS DISTINCT FROM OLD.price OR NEW.quote_currency IS DISTINCT FROM OLD.quote_currency) AND (NEW.price_minor_units <> TRUNC(ROUND(CAST((COALESCE(NEW.price, 0) * (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))))) THEN
-        NEW."price_minor_units" := TRUNC(ROUND(CAST((COALESCE(NEW.price, 0) * (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT)));
+    IF NEW."price" IS NOT DISTINCT FROM OLD."price" AND NEW."quote_currency" IS NOT DISTINCT FROM OLD."quote_currency" THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW.price IS DISTINCT FROM OLD.price OR NEW.quote_currency IS DISTINCT FROM OLD.quote_currency) AND (NEW.price_minor_units <> TRUNC(ROUND(CAST((COALESCE(NEW.price, 0) * (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))))) THEN
+        NEW."price_minor_units" := TRUNC(ROUND(CAST((COALESCE(NEW.price, 0) * (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT)));
     END IF;
     RETURN NEW;
 END $$;
@@ -2280,9 +2316,12 @@ CREATE TRIGGER "trg_market_assets_price_minor_authority_legacy_update" BEFORE UP
 CREATE TRIGGER "trg_market_assets_price_minor_authority_minor_guard_insert" BEFORE INSERT ON "market_assets" FOR EACH ROW WHEN (NOT (NEW."price_minor_units" = TRUNC(NEW."price_minor_units"))) EXECUTE FUNCTION raise_abort('instrument price minor units must be an integer');
 CREATE TRIGGER "trg_market_assets_price_minor_authority_minor_guar_93747a20" BEFORE UPDATE ON "market_assets" FOR EACH ROW WHEN ((NEW.price_minor_units IS DISTINCT FROM OLD.price_minor_units) AND (NOT (NEW."price_minor_units" = TRUNC(NEW."price_minor_units")))) EXECUTE FUNCTION raise_abort('instrument price minor units must be an integer');
 CREATE OR REPLACE FUNCTION "trg_market_assets_price_minor_authority_minor_to_legacy_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.price_minor_units IS DISTINCT FROM OLD.price_minor_units) AND (NEW."price" <> (CAST(NEW.price_minor_units AS DECIMAL) / (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)))) THEN
-        NEW."price" := (CAST(NEW.price_minor_units AS DECIMAL) / (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency)), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END));
+    IF NEW."price_minor_units" IS NOT DISTINCT FROM OLD."price_minor_units" THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (NEW.quote_currency));
+    IF ((NEW.price_minor_units IS DISTINCT FROM OLD.price_minor_units) AND (NEW."price" <> (CAST(NEW.price_minor_units AS DECIMAL) / (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)))) THEN
+        NEW."price" := (CAST(NEW.price_minor_units AS DECIMAL) / (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END));
     END IF;
     RETURN NEW;
 END $$;
@@ -2525,17 +2564,24 @@ BEGIN
 END $$;
 CREATE TRIGGER "trg_market_orders_reserved_cash_snap_insert" BEFORE INSERT ON "market_orders" FOR EACH ROW EXECUTE FUNCTION "trg_market_orders_reserved_cash_snap_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_market_price_history_currency_money_insert_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW."price" IS NOT DISTINCT FROM NULL OR NEW."price" <> ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code UNION ALL SELECT quote_currency FROM company WHERE company_code = NEW.asset_code UNION ALL SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code LIMIT 1)), 0) AS INT)))) THEN
-        NEW."price" := ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code UNION ALL SELECT quote_currency FROM company WHERE company_code = NEW.asset_code UNION ALL SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code LIMIT 1)), 0) AS INT));
+    IF NEW."price" = TRUNC(NEW."price") THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code UNION ALL SELECT quote_currency FROM company WHERE company_code = NEW.asset_code UNION ALL SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code LIMIT 1));
+    IF ((NEW."price" IS NOT DISTINCT FROM NULL OR NEW."price" <> ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT)))) THEN
+        NEW."price" := ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
     END IF;
     RETURN NEW;
 END $$;
 CREATE TRIGGER "trg_market_price_history_currency_money_insert" BEFORE INSERT ON "market_price_history" FOR EACH ROW EXECUTE FUNCTION "trg_market_price_history_currency_money_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_market_price_history_currency_money_update_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.price IS DISTINCT FROM OLD.price) AND ((NEW."price" IS NOT DISTINCT FROM NULL OR NEW."price" <> ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code UNION ALL SELECT quote_currency FROM company WHERE company_code = NEW.asset_code UNION ALL SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code LIMIT 1)), 0) AS INT))))) THEN
-        NEW."price" := ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE((SELECT decimal_places FROM currencies WHERE code = (SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code UNION ALL SELECT quote_currency FROM company WHERE company_code = NEW.asset_code UNION ALL SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code LIMIT 1)), 0) AS INT));
+    IF NEW."price" IS NOT DISTINCT FROM OLD."price" THEN RETURN NEW; END IF;
+    IF NEW."price" = TRUNC(NEW."price") THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code UNION ALL SELECT quote_currency FROM company WHERE company_code = NEW.asset_code UNION ALL SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code LIMIT 1));
+    IF ((NEW.price IS DISTINCT FROM OLD.price) AND ((NEW."price" IS NOT DISTINCT FROM NULL OR NEW."price" <> ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE -1e-12 END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT))))) THEN
+        NEW."price" := ROUND(CAST(((COALESCE(NEW."price", 0)) + CASE WHEN (COALESCE(NEW."price", 0)) >= 0 THEN 1e-12 ELSE (0 - 1e-12) END) AS DECIMAL), CAST(COALESCE(quote_places, 0) AS INT));
     END IF;
     RETURN NEW;
 END $$;
@@ -2547,9 +2593,12 @@ BEGIN
 END $$;
 CREATE TRIGGER "trg_market_price_history_price_minor_authority_legacy_insert" BEFORE INSERT ON "market_price_history" FOR EACH ROW EXECUTE FUNCTION "trg_market_price_history_price_minor_authority_legacy_insert_fn"();
 CREATE OR REPLACE FUNCTION "trg_market_price_history_price_minor_authority_legacy_update_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.price IS DISTINCT FROM OLD.price OR NEW.asset_code IS DISTINCT FROM OLD.asset_code) AND (NEW.price_minor_units <> TRUNC(ROUND(CAST((COALESCE(NEW.price, 0) * (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (COALESCE((SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code), (SELECT quote_currency FROM company WHERE company_code = NEW.asset_code), (SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code), BASE_CURRENCY_CODE()))), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))))) THEN
-        NEW."price_minor_units" := TRUNC(ROUND(CAST((COALESCE(NEW.price, 0) * (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (COALESCE((SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code), (SELECT quote_currency FROM company WHERE company_code = NEW.asset_code), (SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code), BASE_CURRENCY_CODE()))), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT)));
+    IF NEW."price" IS NOT DISTINCT FROM OLD."price" AND NEW."asset_code" IS NOT DISTINCT FROM OLD."asset_code" THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (COALESCE((SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code), (SELECT quote_currency FROM company WHERE company_code = NEW.asset_code), (SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code), BASE_CURRENCY_CODE())));
+    IF ((NEW.price IS DISTINCT FROM OLD.price OR NEW.asset_code IS DISTINCT FROM OLD.asset_code) AND (NEW.price_minor_units <> TRUNC(ROUND(CAST((COALESCE(NEW.price, 0) * (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT))))) THEN
+        NEW."price_minor_units" := TRUNC(ROUND(CAST((COALESCE(NEW.price, 0) * (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)) AS DECIMAL), CAST(0 AS INT)));
     END IF;
     RETURN NEW;
 END $$;
@@ -2557,9 +2606,12 @@ CREATE TRIGGER "trg_market_price_history_price_minor_authority_legacy_update" BE
 CREATE TRIGGER "trg_market_price_history_price_minor_authority_min_2a68072f" BEFORE INSERT ON "market_price_history" FOR EACH ROW WHEN (NOT (NEW."price_minor_units" = TRUNC(NEW."price_minor_units"))) EXECUTE FUNCTION raise_abort('instrument price minor units must be an integer');
 CREATE TRIGGER "trg_market_price_history_price_minor_authority_min_451e72e1" BEFORE UPDATE ON "market_price_history" FOR EACH ROW WHEN ((NEW.price_minor_units IS DISTINCT FROM OLD.price_minor_units) AND (NOT (NEW."price_minor_units" = TRUNC(NEW."price_minor_units")))) EXECUTE FUNCTION raise_abort('instrument price minor units must be an integer');
 CREATE OR REPLACE FUNCTION "trg_market_price_history_price_minor_authority_min_5a1d96c9_fn"() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE quote_places integer;
 BEGIN
-    IF ((NEW.price_minor_units IS DISTINCT FROM OLD.price_minor_units) AND (NEW."price" <> (CAST(NEW.price_minor_units AS DECIMAL) / (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (COALESCE((SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code), (SELECT quote_currency FROM company WHERE company_code = NEW.asset_code), (SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code), BASE_CURRENCY_CODE()))), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)))) THEN
-        NEW."price" := (CAST(NEW.price_minor_units AS DECIMAL) / (CASE COALESCE((SELECT decimal_places FROM currencies WHERE code = (COALESCE((SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code), (SELECT quote_currency FROM company WHERE company_code = NEW.asset_code), (SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code), BASE_CURRENCY_CODE()))), 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END));
+    IF NEW."price_minor_units" IS NOT DISTINCT FROM OLD."price_minor_units" THEN RETURN NEW; END IF;
+    quote_places := (SELECT decimal_places FROM currencies WHERE code = (COALESCE((SELECT quote_currency FROM market_assets WHERE code = NEW.asset_code), (SELECT quote_currency FROM company WHERE company_code = NEW.asset_code), (SELECT quote_currency FROM investment WHERE product_code = NEW.asset_code), BASE_CURRENCY_CODE())));
+    IF ((NEW.price_minor_units IS DISTINCT FROM OLD.price_minor_units) AND (NEW."price" <> (CAST(NEW.price_minor_units AS DECIMAL) / (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END)))) THEN
+        NEW."price" := (CAST(NEW.price_minor_units AS DECIMAL) / (CASE COALESCE(quote_places, 0) WHEN 0 THEN 1 WHEN 1 THEN 10 ELSE 100 END));
     END IF;
     RETURN NEW;
 END $$;

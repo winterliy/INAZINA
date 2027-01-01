@@ -406,7 +406,7 @@ class EconomyTests(unittest.TestCase):
 
     def test_leveraged_and_inverse_etfs_follow_exchange_index_daily_base(self):
         self.db.companies.create_company(
-            "LEVER-CO", "Leverage Underlying", "Industry", 10000, 100, 100,
+            "LEVER-CO", "Leverage Underlying", "Industry", 10000, 100, 1000,
             "citizen-1", "EX-LEVER",
         )
         self.db.products.register_investment(
@@ -424,7 +424,7 @@ class EconomyTests(unittest.TestCase):
         market.update_prices(volatility=0, now=now)
         self.assertEqual(self.db.products.get_investment("ETF2")["unit_price"], 100)
 
-        self.db.companies.update_share_price("LEVER-CO", 110)
+        self.db.companies.update_share_price("LEVER-CO", 1100)
         market.update_prices(volatility=0, now=now + 1)
         self.assertEqual(self.db.products.get_investment("ETF2")["unit_price"], 120)
         self.assertEqual(self.db.products.get_investment("INVERSE")["unit_price"], 90)
@@ -1132,17 +1132,16 @@ class EconomyTests(unittest.TestCase):
         )
 
     def test_market_reads_latest_sql_price_for_all_asset_tables(self):
-        self.db.system.set_setting("price_floor_won", "0")      # the 88-won stock below must stay as written (the floor has its own tests)
-        self.db.assets.register_asset("MKT", "Market", "EX", 10, "stock")
+        self.db.assets.register_asset("MKT", "Market", "EX", 10, "commodity_spot")
         self.db.companies.create_company("CO", "Company", "Industry", 1000, 100, 20, "citizen-1", "EX")
         self.db.products.register_investment("ETF", "Fund", "ETF", 100, 30, 0, "Manager", "EX")
         market = MarketManager(self.db)
         self.db.assets.update_price("MKT", 77)
-        self.db.companies.update_share_price("CO", 88)
+        self.db.companies.update_share_price("CO", 188)
         self.db.products.execute("UPDATE investment SET unit_price=99 WHERE product_code='ETF'")
         market.update_prices(volatility=0)
         self.assertEqual(market.get_asset_info("MKT")["price"], 77)
-        self.assertEqual(market.get_asset_info("CO")["price"], 88)
+        self.assertEqual(market.get_asset_info("CO")["price"], 188)
         self.assertEqual(market.get_asset_info("ETF")["price"], 99)
         history = self.db.assets.execute(
             "SELECT asset_code, price FROM market_price_history ORDER BY asset_code"
@@ -1169,7 +1168,7 @@ class EconomyTests(unittest.TestCase):
         self.assertEqual(self.db.assets.get_asset_info("FIXED")["price"], 1234)
 
     def test_movement_view_has_period_components_and_generates_png(self):
-        self.db.assets.register_asset("CHART", "Chart Asset", "EX", 10, "stock")
+        self.db.assets.register_asset("CHART", "Chart Asset", "EX", 1000, "stock")
         market = MarketManager(self.db)
         market.update_prices(volatility=0)
         view = PriceMovementView(
@@ -1188,7 +1187,7 @@ class EconomyTests(unittest.TestCase):
 
     def test_movement_exchange_index_tracks_market_cap_weighted_company_returns(self):
         self.db.companies.create_company(
-            "INDEX-CO", "Index Company", "Industry", 10000, 100, 100,
+            "INDEX-CO", "Index Company", "Industry", 10000, 100, 1000,
             "citizen-1", "EXCHANGE-A",
         )
         market = MarketManager(self.db)
@@ -1197,7 +1196,7 @@ class EconomyTests(unittest.TestCase):
         market.update_prices(volatility=0, now=now)
         self.assertEqual(market.get_exchange_index_info("EXCHANGE-A")["index_value"], 1000)
 
-        self.db.companies.update_share_price("INDEX-CO", 110)
+        self.db.companies.update_share_price("INDEX-CO", 1100)
         market.update_prices(volatility=0, now=now + 1)
         self.assertEqual(market.get_exchange_index_info("EXCHANGE-A")["index_value"], 1100)
         self.assertEqual(len(market.get_exchange_index_history("EXCHANGE-A", now)), 2)

@@ -286,13 +286,13 @@ class CompanyAccounts:
         return posted
 
     @classmethod
-    def refresh_statements(cls, db, code):
+    def refresh_statements(cls, db, code, now=None):
         """Reconcile source positions and explicit income without guessed profit."""
         from managers.financial_manager import FinancialManager, month
         with db.atomic() as conn:
-            issuer = FinancialManager.ensure(conn, code)
+            issuer = FinancialManager.ensure(conn, code, now)
             if conn.execute('SELECT 1 FROM financial_periods WHERE company_code=? AND period>=?',
-                            (issuer, month())).fetchone():
+                            (issuer, month(now))).fetchone():
                 return None
             ent = FinancialManager.entity(conn, issuer)
             for row in conn.execute('SELECT * FROM company_income_log WHERE company_code=? AND booked=0 ORDER BY entry_id', (issuer,)).fetchall():
@@ -305,11 +305,11 @@ class CompanyAccounts:
                     expense = {'transfer_out': 'other_expense', 'interest_expense': 'interest_expense', 'overdue_interest': 'overdue_interest'}[kind]
                     lines = [('cash', -gross), (expense, gross)]
                 FinancialManager.event(conn, issuer, '원본 수익·비용 기록 자동 반영', lines, 'operating',
-                    key='income-log:' + str(row['entry_id']), currency=base_currency_code(conn))
+                    now=now, key='income-log:' + str(row['entry_id']), currency=base_currency_code(conn))
                 conn.execute('UPDATE company_income_log SET booked=1 WHERE entry_id=?', (row['entry_id'],))
             account = conn.execute('SELECT user_id FROM company_accounts WHERE company_code=?', (issuer,)).fetchone()
             positions = cls.positions(conn, account[0], issuer) if account else None
-            return FinancialManager.reconcile_sources(conn, issuer, positions)
+            return FinancialManager.reconcile_sources(conn, issuer, positions, now)
 
     @classmethod
     def financial_report(cls, db, code, period=None):

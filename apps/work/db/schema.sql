@@ -1,4 +1,4 @@
--- work.inazina.localhost schema (MySQL 8.4, database inazina_work). Separate from the main PostgreSQL on purpose.
+-- workspace.inazina.localhost schema (MySQL 8.4, database inazina_work). Separate from the main PostgreSQL on purpose.
 -- work has its own accounts and login (login_id + password hash, sessions below); nothing is shared with the game's login.
 -- user_ref is an internal random id of the member (never shown, kept so the withdrawal procedure has a stable key).
 SET NAMES utf8mb4;
@@ -32,11 +32,11 @@ CREATE TABLE IF NOT EXISTS contacts (
 -- 내부 메일(쪽지)
 CREATE TABLE IF NOT EXISTS mail_messages (
   id BIGINT AUTO_INCREMENT PRIMARY KEY, sender_id BIGINT NOT NULL, subject VARCHAR(200) NOT NULL, body MEDIUMTEXT NOT NULL,
-  sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (sender_id) REFERENCES members(id) ON DELETE CASCADE
+  sender_deleted_at DATETIME NULL, sent_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, FOREIGN KEY (sender_id) REFERENCES members(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS mail_recipients (
   message_id BIGINT NOT NULL, member_id BIGINT NOT NULL, kind ENUM('to','cc') NOT NULL DEFAULT 'to', read_at DATETIME NULL,
-  folder ENUM('inbox','trash') NOT NULL DEFAULT 'inbox', PRIMARY KEY (message_id, member_id),
+  deleted_at DATETIME NULL, folder ENUM('inbox','trash') NOT NULL DEFAULT 'inbox', PRIMARY KEY (message_id, member_id),
   FOREIGN KEY (message_id) REFERENCES mail_messages(id) ON DELETE CASCADE, FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
@@ -191,3 +191,57 @@ CREATE TABLE IF NOT EXISTS sessions (
   FOREIGN KEY (member_id) REFERENCES members(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 INSERT IGNORE INTO schema_version (version) VALUES (3);
+
+CREATE TABLE IF NOT EXISTS work_bin (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, actor BIGINT NOT NULL, kind VARCHAR(30) NOT NULL, title VARCHAR(200) NOT NULL,
+ snapshot JSON NOT NULL, removed_at DATETIME DEFAULT CURRENT_TIMESTAMP, KEY(actor),
+ FOREIGN KEY(actor) REFERENCES members(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS workspace_items (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, kind VARCHAR(24) NOT NULL, owner BIGINT NOT NULL, title VARCHAR(200) NOT NULL,
+ data JSON NOT NULL, state VARCHAR(20) NOT NULL DEFAULT 'open', created DATETIME DEFAULT CURRENT_TIMESTAMP,
+ KEY(kind,owner), FOREIGN KEY(owner) REFERENCES members(id)
+);
+CREATE TABLE IF NOT EXISTS form_answers (
+ form_id BIGINT NOT NULL, member_id BIGINT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY(form_id,member_id),
+ FOREIGN KEY(form_id) REFERENCES workspace_items(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS chat_reactions (
+ message_id BIGINT NOT NULL, member_id BIGINT NOT NULL, emoji VARCHAR(16) NOT NULL, PRIMARY KEY(message_id,member_id),
+ FOREIGN KEY(message_id) REFERENCES chat_messages(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS workspace_jobs (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, actor BIGINT NOT NULL, kind VARCHAR(20) NOT NULL, body JSON NOT NULL, due DATETIME NOT NULL,
+ state VARCHAR(12) DEFAULT 'pending', KEY(state,due), FOREIGN KEY(actor) REFERENCES members(id)
+);
+CREATE TABLE IF NOT EXISTS workspace_push (
+ endpoint_hash CHAR(64) PRIMARY KEY, member_id BIGINT NOT NULL, subscription JSON NOT NULL, KEY(member_id)
+);
+CREATE TABLE IF NOT EXISTS workspace_keys (id INT PRIMARY KEY, keys_json JSON NOT NULL);
+CREATE TABLE IF NOT EXISTS doc_sync (
+ doc_id BIGINT PRIMARY KEY, revision BIGINT DEFAULT 0, payload MEDIUMTEXT NOT NULL,
+ FOREIGN KEY(doc_id) REFERENCES docs(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS workspace_profiles (
+ member_id BIGINT PRIMARY KEY, grade VARCHAR(60), employee_no VARCHAR(40) UNIQUE, avatar MEDIUMTEXT, seal VARCHAR(80),
+ FOREIGN KEY(member_id) REFERENCES members(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS department_spaces (
+ department_id BIGINT PRIMARY KEY, channel_id BIGINT UNIQUE, folder_id BIGINT UNIQUE,
+ FOREIGN KEY(department_id) REFERENCES departments(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS workspace_grades (
+ id BIGINT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(60) NOT NULL UNIQUE, sort_order INT NOT NULL DEFAULT 0
+);
+INSERT IGNORE INTO workspace_grades(name)
+ SELECT DISTINCT grade FROM workspace_profiles WHERE grade IS NOT NULL AND grade<>'';
+
+CREATE TABLE IF NOT EXISTS audit_log_changes (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  log_id BIGINT NOT NULL,
+  editor_id BIGINT NOT NULL,
+  operation ENUM('update','delete') NOT NULL,
+  previous_entry JSON NOT NULL,
+  changed_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  KEY (log_id)
+) ENGINE=InnoDB;

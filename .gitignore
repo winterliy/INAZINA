@@ -1,4 +1,7 @@
 .venv/
+/build/
+/managers/_price_math_native.*.so
+/managers/_price_math_native.*.pyd
 __pycache__/
 *.py[cod]
 .DS_Store
@@ -41,3 +44,10 @@ logs/
 # Work platform MySQL (separate instance, never committed)
 database/work-mysql/
 database/work-files/
+
+# Local editor, assistant and Python cache files
+/.idea/
+/.claude/settings.local.json
+/.claude/worktrees/
+/.ruff_cache/
+/postgresql:/

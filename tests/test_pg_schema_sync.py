@@ -44,3 +44,15 @@ class PostgresSchemaSyncTests(unittest.TestCase):
         self.assertIsNotNone(pg_schema_sync.ensure_current(force=True))
         pg_schema_sync._done = False
         self.assertIsNone(pg_schema_sync.ensure_current())                                # same fingerprint: nothing generated
+
+    def test_existing_quote_function_is_previewed_and_refreshed_once(self):
+        name = "trg_company_currency_money_update_fn"
+        def definition(body):
+            return f'CREATE OR REPLACE FUNCTION "{name}"() RETURNS trigger LANGUAGE plpgsql AS $$\n{body}\nEND $$;'
+        current = definition("DECLARE quote_places integer;\nBEGIN\n    RETURN NEW;")
+        with self.raw() as conn:
+            conn.execute(definition("BEGIN\n    RETURN NEW;"))
+            preview = pg_schema_sync.apply(conn, "", current, dry_run=True)
+            self.assertEqual(preview["quote_functions"], [name])
+            self.assertEqual(pg_schema_sync.apply(conn, "", current)["quote_functions"], [name])
+            self.assertFalse(any(pg_schema_sync.apply(conn, "", current).values()))

@@ -115,8 +115,7 @@ def sample_target(current_price, epoch, config, *, rng=random):
 
 def cycle_bounds(cycle, config):
     """Return a bounded fluctuation band containing both anchor and target."""
-    from . import _price_math
-    return _price_math.bounds_value(cycle.anchor_price, cycle.target_price, config.band_percent)
+    return kernels.bounds_value(cycle.anchor_price, cycle.target_price, config.band_percent)
 
 
 def target_pull(price, cycle, config, *, elapsed_steps=1.0):

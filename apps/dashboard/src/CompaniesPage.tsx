@@ -163,7 +163,7 @@ function ListingControl({ ctx, company, onDone }: { ctx: Ctx; company: Company; 
       void run(() => api<{ message: string; success: boolean }>(`/api/admin/companies/${encodeURIComponent(company.company_code)}/trading-status`, { method: "POST", body: JSON.stringify({ tradingStatus: "suspended" }) }), "거래를 중지하지 못했습니다.", (result) => { say(plain(result.message), !result.success); if (result.success) onDone(); });
     }}>거래중지</button>
     <button className="soft" type="button" disabled={busy || company.trading_status !== "suspended"} onClick={async () => {
-      if (!await confirmAction(`${company.name}의 거래를 재개할까요?`)) return;
+      if (!await confirmAction(`${company.name}의 거래를 재개할까요? 남아 있는 주문이 다시 체결될 수 있습니다.`)) return;
       void run(() => api<{ message: string; success: boolean }>(`/api/admin/companies/${encodeURIComponent(company.company_code)}/trading-status`, { method: "POST", body: JSON.stringify({ tradingStatus: "active" }) }), "거래를 재개하지 못했습니다.", (result) => { say(plain(result.message), !result.success); if (result.success) onDone(); });
     }}>거래재개</button>
   </div>;

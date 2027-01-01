@@ -72,7 +72,7 @@ def _decode(value):
     """NUMERIC as the SQLite wide-money decoder returns it (int, float or ExactDecimal)."""
     if isinstance(value, Decimal):
         from database.wide_values import decoded
-        return decoded(str(value))
+        return decoded(value)
     return value
 
 
@@ -135,14 +135,16 @@ def _pragma(sql):
                 "CASE WHEN c.is_nullable = 'NO' THEN 1 ELSE 0 END AS notnull, c.column_default AS dflt_value, "
                 "COALESCE((SELECT k.ordinal_position FROM information_schema.key_column_usage k "
                 "JOIN information_schema.table_constraints tc ON tc.constraint_name = k.constraint_name "
-                "AND tc.table_name = k.table_name AND tc.constraint_type = 'PRIMARY KEY' "
-                "WHERE k.table_name = c.table_name AND k.column_name = c.column_name), 0) AS pk "
-                f"FROM information_schema.columns c WHERE c.table_schema = 'public' AND c.table_name = '{table}' "
+                "AND tc.table_schema = k.table_schema AND tc.table_name = k.table_name AND tc.constraint_type = 'PRIMARY KEY' "
+                "WHERE k.table_schema = c.table_schema AND k.table_name = c.table_name AND k.column_name = c.column_name), 0) AS pk "
+                f"FROM information_schema.columns c WHERE c.table_schema = current_schema() AND c.table_name = '{table}' "
                 "ORDER BY c.ordinal_position"), ()
     if name == "table_list":
         return ("SELECT 'main' AS schema, table_name AS name, "
                 "CASE table_type WHEN 'VIEW' THEN 'view' ELSE 'table' END AS type, 0 AS ncol, 0 AS wr, 0 AS strict "
-                "FROM information_schema.tables WHERE table_schema = 'public'"), ()
+                "FROM information_schema.tables WHERE table_schema = current_schema() "
+                "AND table_name NOT IN (SELECT relname FROM pg_class WHERE relispartition "
+                "AND relnamespace = current_schema()::regnamespace)"), ()
     if name == "foreign_key_list" and (argument or match[3]):
         table = target_table((argument or match[3]).strip("'\" "))
         # pg_catalog, not the information_schema constraint views (20ms per call, and ensure_auth_table asks on every login).
@@ -156,7 +158,7 @@ def _pragma(sql):
                 "FROM (SELECT con.oid AS conoid, con.conrelid, con.confrelid, con.confupdtype, con.confdeltype, u.f, u.p, u.ord "
                 "FROM pg_constraint con CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS u(f, p, ord) "
                 "WHERE con.contype = 'f' AND con.conrelid = (SELECT c.oid FROM pg_class c JOIN pg_namespace n "
-                f"ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname = '{table}')) k "
+                f"ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relname = '{table}')) k "
                 "JOIN pg_class p ON p.oid = k.confrelid JOIN pg_attribute fa ON fa.attrelid = k.conrelid AND fa.attnum = k.f "
                 "JOIN pg_attribute pa ON pa.attrelid = k.confrelid AND pa.attnum = k.p"), ()
     if name in _NO_OP_PRAGMAS or name in {"user_version", "schema_version", "data_version"}:
@@ -173,7 +175,7 @@ def _catalog(query):
     key = (dsn(), query)
     with _CATALOG_LOCK:
         if key not in _catalog_cache:
-            with psycopg.connect(dsn()) as conn:
+            with psycopg.connect(dsn(), prepare_threshold=None) as conn:
                 rows = conn.execute(query).fetchall()
             grouped = {}
             for table, column in rows:
@@ -187,16 +189,19 @@ def _integer_keys():
     # pg_catalog, not information_schema: the constraint views made this 3-7 seconds on the first call of every process.
     primary = ("SELECT c.relname, a.attname FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid "
                "JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid "
-               "AND a.attnum = ANY(i.indkey) WHERE i.indisprimary AND n.nspname = 'public' AND NOT a.attisdropped")
+               "AND a.attnum = ANY(i.indkey) WHERE i.indisprimary AND n.nspname = current_schema() AND NOT a.attisdropped")
     keys, bigint_keys = _catalog(primary), _catalog(primary + " AND a.atttypid = 'int8'::regtype")
-    return {table: columns[0] for table, columns in keys.items()
-            if len(columns) == 1 and columns == bigint_keys.get(table)}
+    result = {table: columns[0] for table, columns in keys.items()
+              if len(columns) == 1 and columns == bigint_keys.get(table)}
+    if bigint_keys.get("market_price_history") == ["history_id"]:
+        result["market_price_history"] = "history_id"  # shared identity on the partitioned parent
+    return result
 
 
 def _nullable_names():
     """Column names that are nullable in at least one table or view. Anything else is NOT NULL wherever it appears."""
     query = ("SELECT 'c', column_name FROM information_schema.columns "
-             "WHERE table_schema = 'public' AND is_nullable = 'YES'")
+             "WHERE table_schema = current_schema() AND is_nullable = 'YES'")
     return set(_catalog(query).get("c", []))
 
 
@@ -226,10 +231,10 @@ def _replace_to_upsert(tree):
     table = target_table(source)
     keys = _catalog("SELECT c.relname, a.attname FROM pg_index i JOIN pg_class c ON c.oid = i.indrelid "
                     "JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_attribute a ON a.attrelid = c.oid "
-                    "AND a.attnum = ANY(i.indkey) WHERE i.indisprimary AND n.nspname = 'public' AND NOT a.attisdropped "
+                    "AND a.attnum = ANY(i.indkey) WHERE i.indisprimary AND n.nspname = current_schema() AND NOT a.attisdropped "
                     "ORDER BY array_position(i.indkey::int2[], a.attnum)").get(table, [])
     every = _catalog("SELECT table_name, column_name FROM information_schema.columns "
-                     "WHERE table_schema = 'public' ORDER BY ordinal_position").get(table, [])
+                     "WHERE table_schema = current_schema() ORDER BY ordinal_position").get(table, [])
     if not keys:
         # No primary key: a view (its INSTEAD OF trigger does the replacing) or a
         # keyless table, where SQLite's REPLACE has nothing to conflict with.
@@ -307,6 +312,22 @@ def translate(sql):
     stripped = sql.strip().rstrip(";").strip()
     upper = stripped.upper()
     without_comments = re.sub(r"^(?:\s*(?:--[^\n]*(?:\n|$)|/\*.*?\*/))*\s*", "", stripped, flags=re.S)
+    # The hosted role can use the migrated schema but cannot own or create objects.
+    # Runtime SQLite initializers run before ordinary reads, even for existing tables.
+    if os.getenv(DSN_ENV, "").startswith("postgresql://inazina_mac.") and os.getenv("INAZINA_PG_SCHEMA_SYNC") == "0":
+        guard = re.match(r"CREATE\s+TRIGGER\s+IF\s+NOT\s+EXISTS\s+(\w+)\s+BEFORE\s+\w+\s+ON\s+(\w+)", without_comments, re.I)
+        if guard:
+            # The migrated trigger must already enforce the rule. Never replace it as the runtime role.
+            name, table = guard.groups()
+            return (f"DO $verify$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_trigger WHERE tgname='{name}' "
+                    f"AND tgrelid='{target_table(table)}'::regclass AND tgenabled IN ('O','A')) THEN "
+                    f"RAISE EXCEPTION 'Missing guard: {name}'; END IF; END $verify$"), None
+        existing = re.match(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+[\"`]?(\w+)", without_comments, re.I)
+        if existing:
+            table = target_table(existing[1])
+            return f'SELECT 1 FROM "{table}" WHERE false', None
+        if re.match(r"CREATE\s+(?:UNIQUE\s+)?INDEX\s+IF\s+NOT\s+EXISTS\s+", without_comments, re.I):
+            return "SELECT 1 WHERE false", None
     if re.match(r"CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+board_(?:post|comment)_reactions\b", without_comments, re.I):
         # The board can be initialized after migration, when neither SQLite
         # reaction table was present in the source database. Create the merged
@@ -419,7 +440,7 @@ def _legacy_names_in_catalog_query(sql, parameters):
     # The sqlite_master view computes pg_get_viewdef for every view before the name filter (~14ms); the plain "does this table
     # exist" question is answered from pg_class directly.
     sql = re.sub(r"\A\s*SELECT\s+1\s+FROM\s+sqlite_master\s+WHERE\s+type\s*=\s*'table'\s+AND\s+name\s*=\s*(\?|'\w+')\s*;?\s*\Z",
-                 lambda m: ("SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' "
+                 lambda m: ("SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() "
                             f"AND c.relkind IN ('r', 'p') AND c.relname = {m[1]}"), sql, flags=re.I)
     return sql, parameters
 
@@ -469,7 +490,7 @@ def _foreign_key_check_sql(raw, table=None):
         JOIN pg_namespace child_ns ON child_ns.oid=child.relnamespace
         JOIN pg_class parent ON parent.oid=keys.confrelid
         JOIN pg_namespace parent_ns ON parent_ns.oid=parent.relnamespace
-        WHERE child_ns.nspname='public' AND (%s::text IS NULL OR child.relname=%s)
+        WHERE child_ns.nspname=current_schema() AND (%s::text IS NULL OR child.relname=%s)
         ORDER BY child.relname, keys.key_id
     """, (table, table)).fetchall()
     checks = []
@@ -487,7 +508,7 @@ def _foreign_key_check_sql(raw, table=None):
                 missing, pg_sql.SQL(' OR ').join(nulls), pg_sql.SQL(' OR ').join(nonnull))
         rowid = pg_sql.SQL('c.{}::bigint').format(pg_sql.Identifier(rowid_col)) if rowid_col else pg_sql.SQL('NULL::bigint')
         checks.append(pg_sql.SQL('SELECT {} AS "table", {} AS rowid, {} AS parent, '
-                                 '{}::bigint AS fkid FROM public.{} c WHERE {}').format(
+                                 '{}::bigint AS fkid FROM {} c WHERE {}').format(
             pg_sql.Literal(legacy_names.get(child, child)), rowid,
             pg_sql.Literal(legacy_names.get(parent, parent)),
             pg_sql.Literal(key_id),
@@ -512,7 +533,7 @@ class PgCursor:
             return {key: _param(value) for key, value in parameters.items()}
         return tuple(_param(value) for value in (parameters or ()))
 
-    def execute(self, sql, parameters=()):
+    def execute(self, sql, parameters=(), *, return_lastrowid=True):
         connection = self.connection
         if connection._trace is not None:
             connection._trace(sql)
@@ -541,7 +562,9 @@ class PgCursor:
             connection._begin(immediate=False)  # sqlite3 legacy: implicit BEGIN before DML
         if is_write and connection._memo:
             connection._forget(text)
-        key = connection._identity(returning) if returning else None
+        key = connection._identity(returning) if returning and return_lastrowid else None
+        if not return_lastrowid:
+            self.lastrowid = None
         if key:
             text = f"{text} RETURNING \"{key}\""
         # SQLite undoes only the failed statement and keeps the transaction usable;
@@ -651,8 +674,11 @@ class PgCursor:
         return [self._convert(row) for row in taken]
 
     def fetchone(self):
-        taken = self._take(1)
-        return taken[0] if taken else None
+        if self._next >= len(self._rows):
+            return None
+        raw = self._rows[self._next]
+        self._next += 1
+        return self._convert(raw)
 
     def fetchall(self):
         return self._take()
@@ -686,7 +712,7 @@ class PgConnection:
     def __init__(self, conninfo=None, *, readonly=False):
         # Client-side binding: SQLite code passes parameters PostgreSQL cannot type on its
         # own (``? IS NULL``), and values are sent as literals either way.
-        self._raw = psycopg.connect(conninfo or dsn(), autocommit=True, cursor_factory=psycopg.ClientCursor)
+        self._raw = psycopg.connect(conninfo or dsn(), autocommit=True, prepare_threshold=None, cursor_factory=psycopg.ClientCursor)
         self._lock = threading.RLock()
         self.isolation_level = ""
         self.row_factory = None
@@ -799,8 +825,8 @@ class PgConnection:
     def cursor(self, factory=None):
         return PgCursor(self)
 
-    def execute(self, sql, parameters=()):
-        return self.cursor().execute(sql, parameters)
+    def execute(self, sql, parameters=(), *, return_lastrowid=True):
+        return self.cursor().execute(sql, parameters, return_lastrowid=return_lastrowid)
 
     def executemany(self, sql, seq):
         return self.cursor().executemany(sql, seq)
@@ -816,7 +842,7 @@ class PgConnection:
         table = target_table(table)
         if table not in self._identities:
             row = self._raw.execute(
-                "SELECT column_name FROM information_schema.columns WHERE table_schema='public' "
+                "SELECT column_name FROM information_schema.columns WHERE table_schema=current_schema() "
                 "AND table_name=%s AND is_identity='YES'", (table,)).fetchone()
             self._identities[table] = row[0] if row else None
         return self._identities[table]

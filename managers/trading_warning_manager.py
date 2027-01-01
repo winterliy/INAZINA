@@ -19,13 +19,16 @@ class TradingWarnings:
         self.db = db
 
     @staticmethod
-    def active(conn, now=None):
+    def active(conn, now=None, *, asset_code=None):
         from functions.time_utils import validate_epoch
         now = validate_epoch(now)
         active = {}
-        for row in conn.execute(
-                "SELECT * FROM trading_warnings WHERE expires_epoch IS NULL OR expires_epoch>?",
-                (now,)):
+        query = "SELECT * FROM trading_warnings WHERE (expires_epoch IS NULL OR expires_epoch>?)"
+        params = (now,)
+        if asset_code is not None:
+            query += " AND asset_code=?"
+            params = (now, asset_code)
+        for row in conn.execute(query, params):
             expires = row["expires_epoch"]
             if expires is not None:
                 try:
@@ -41,7 +44,7 @@ class TradingWarnings:
 
     @staticmethod
     def of(conn, code, now=None):
-        return TradingWarnings.active(conn, now).get(str(code))
+        return TradingWarnings.active(conn, now, asset_code=str(code)).get(str(code))
 
     @staticmethod
     def label(warning, *, reason=True):

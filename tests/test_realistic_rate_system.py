@@ -2203,6 +2203,25 @@ class RealisticRateSystemTests(unittest.TestCase):
         self.assertFalse(result[0])
         self.assertIn("법정최고이자", result[1])
 
+    def test_collateral_liquidation_stops_at_the_first_floor_fill(self):
+        self.add_loan(code="LOW", collateral_ratio=1, origination_fee=0)
+        self.db.companies.create_company("COLL", "Stock", "Industry", 100000, 1000, 2000, "admin", "EX")
+        self.db.assets.add_user_asset("borrower", "COLL", 125, unit_cost=2000)
+        self.db.users.create_user("buyer", "Buyer", "낙원", 0)
+        for price in (100, 99):
+            self.db.assets.execute(
+                "INSERT INTO market_orders(user_id,asset_code,side,limit_price,quantity,"
+                "remaining_quantity,reserved_cash,order_kind,status,created_epoch,updated_epoch) "
+                "VALUES ('buyer','COLL','buy',?,1,1,?,'asset','open',1,1)", (price, price))
+        ok, message = BankManager(self.db).apply_loan("borrower", "LOW", 100_000, 0, "COLL", 125)
+        self.assertTrue(ok, message)
+        self.db.companies.update_share_price("COLL", 500)
+        InterestManager(self.db).process_user_interests("borrower")
+        event = self.db.accounts.execute_one("SELECT * FROM collateral_liquidation_events WHERE asset_code='COLL'")
+        self.assertEqual((event["book_filled_quantity"], event["backstop_quantity"]), (1, 124))
+        self.assertEqual(self.db.companies.get_company("COLL")["trading_status"], "suspended")
+        self.assertEqual(self.db.assets.execute_one("SELECT status FROM market_orders WHERE limit_price=99")[0], "open")
+
     def test_collateral_liquidation_consumes_resting_buy_bid(self):
         self.add_loan(code="BIDLOAN", collateral_ratio=1, origination_fee=0)
         self.db.products.execute(

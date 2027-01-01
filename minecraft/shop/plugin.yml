@@ -1,0 +1,14 @@
+name: InazinaShop
+version: 1.0.0
+main: inazina.ShopPlugin
+api-version: '1.21'
+commands:
+  shop:
+    aliases: [상점]
+  reinforce:
+    aliases: [enhance, 강화]
+  exchange:
+    aliases: [거래]
+  shoplink: {}
+  locker:
+    aliases: [보관함]

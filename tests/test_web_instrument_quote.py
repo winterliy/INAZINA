@@ -42,6 +42,15 @@ class InstrumentQuoteTests(unittest.TestCase):
         self.db.system.execute("UPDATE market_assets SET status='delisted' WHERE code='QT'")
         self.assertIsNone(server.instrument_quote("QT"))
 
+    def test_a_suspended_quote_stays_visible_but_rejects_a_current_order(self):
+        self.db.system.execute("UPDATE market_assets SET price=100,status='suspended' WHERE code='QT'")
+        with patch.object(server, "instruments", side_effect=AssertionError("the heavy list must not be read")):
+            frozen = server.instrument_quote("QT")
+            self.assertEqual((frozen["status"], frozen["price"]), ("suspended", 100))
+            for confirmed in ("150", "100"):
+                with self.assertRaisesRegex(ValueError, "거래중지"):
+                    self.place_current(confirmed)
+
     def test_the_route_answers_200_and_404(self):
         for code, status in (("QT", 200), ("NOPE", 404)):
             response = {}

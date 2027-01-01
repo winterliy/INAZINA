@@ -1,7 +1,7 @@
 # INAZINA front door, for the internal network: every name is <service>.inazina.localhost (id., naru., console.)
 # except the wiki viewer, which is wl.localhost, and certificates come from Caddy's own local CA (`tls internal`); there is no public DNS or public certificate.
 # The official site is no longer served here: it lives on GitHub Pages (INAZINA_PUBLIC_SITE), and inazina.localhost / www. / corp. only send visitors there.
-# api.<domain> and port 4313 (internal gateway) are intentionally NOT published here. mc. is on hold (work. is the work platform).
+# api.<domain> and port 4313 (internal gateway) are intentionally NOT published here. mc. is on hold (workspace. is the work platform).
 # Env (all optional): INAZINA_DOMAIN (default inazina.localhost), INAZINA_FRONTEND (dev | static), INAZINA_ROOT (project folder,
 # for static), INAZINA_WL (proxy | off), INAZINA_PUBLIC_SITE (where the old site names and the login server's other addresses go).
 
@@ -113,9 +113,8 @@ wl.localhost {
 	import wl_{$INAZINA_WL:proxy}
 }
 
-# DISCONTINUED (2026-11-29): the work platform is no longer developed; this block is kept with the code (apps/work/README.md). Nothing listens on 4316/4317 unless INAZINA_WORK=on.
 # The work platform has its OWN login (id + password in its own MySQL, nothing shared with the game's single sign-on): every /api/* is the work API.
-work.{$INAZINA_DOMAIN:inazina.localhost} {
+workspace.{$INAZINA_DOMAIN:inazina.localhost} {
 	import common
 	@api path /api/*
 	handle @api {

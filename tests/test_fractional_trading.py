@@ -68,6 +68,17 @@ class FractionalTradingTests(unittest.TestCase):
                 parse_quantity(invalid, fractional=True)
         self.assertIn('Fractal', creation_usage('company'))
 
+    def test_downward_fractional_fill_at_100_freezes_remaining_orders(self):
+        self.stock(price=110)
+        self.db.assets.add_user_asset('admin', 'ST', 1, unit_cost=110)
+        for limit in (100, 99):
+            self.assertTrue(self.bot.order_book.place_limit_order('citizen', 'ST', 'buy', '.5', limit)[0])
+        ok, message = self.bot.order_book.place_limit_order('admin', 'ST', 'sell', '1', 99)
+        self.assertTrue(ok, message)
+        self.assertEqual(self.holding('citizen', 'ST'), .5)
+        self.assertEqual(self.db.companies.get_company('ST')['trading_status'], 'suspended')
+        self.assertFalse(self.bot.order_book.place_limit_order('citizen', 'ST', 'buy', '.5', 110)[0])
+
     def test_partial_orders_refund_cash_and_preserve_wallet_chart_volume(self):
         self.stock()
         self.db.assets.add_user_asset('admin', 'ST', .5, unit_cost=100)

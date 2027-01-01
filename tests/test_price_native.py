@@ -74,10 +74,19 @@ assert BACKEND == 'python'
                             price, variance, innovation = result.price, result.variance, result.innovation
                     outputs.append((trace, rng.getstate()))
                 self.assertEqual(outputs[0][1], outputs[1][1])
-                for expected, actual in zip(outputs[0][0], outputs[1][0]):
-                    self.assertEqual(math.floor(expected[0] + .5), math.floor(actual[0] + .5))
-                    for a, b in zip(expected, actual):
-                        self.assertTrue(math.isclose(a, b, rel_tol=1e-13, abs_tol=1e-15), (a, b))
+                self.assertEqual(outputs[0][0], outputs[1][0])
+
+    @unittest.skipIf(native_math is None, 'Build optional Cython extension to check parity')
+    def test_exact_target_ratios_and_variance(self):
+        from functions.exact_money import ExactDecimal
+        rng = random.Random(688)
+        for _ in range(1000):
+            current = ExactDecimal(rng.randrange(1, 10**23))
+            target_price = current + rng.randrange(1, 10**9)
+            args = (current, target_price, .08, 1/30)
+            self.assertEqual(native_math.pull_value(*args), python_math.pull_value(*args))
+            args = (rng.random(), rng.gauss(0, 1), .05, .9, 1e-7)
+            self.assertEqual(native_math.variance_value(*args), python_math.variance_value(*args))
 
     @unittest.skipIf(native_math is None, 'Build optional Cython extension to check parity')
     def test_variance_extremes_freeze_and_validation(self):

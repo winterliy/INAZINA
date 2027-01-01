@@ -34,10 +34,10 @@ def shape(sql):
     return re.sub(r"'[^']*'", "'?'", text)[:110]
 
 
-def timed(self, sql, parameters=()):
+def timed(self, sql, parameters=(), **kwargs):
     key, t0 = shape(sql), time.perf_counter()
     try:
-        return orig_exec(self, sql, parameters)
+        return orig_exec(self, sql, parameters, **kwargs)
     finally:
         logical[key] += 1; logical_t[key] += time.perf_counter() - t0
 

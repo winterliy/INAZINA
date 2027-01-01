@@ -69,3 +69,24 @@ class FxRevaluationCorrectionTests(unittest.TestCase):
         with self.db.readonly() as conn:
             rows = FxRevaluation.corrections(conn)
         self.assertEqual([(r['currency_code'], r['revision'], r['period_key']) for r in rows], [('USD', 1, period_key(T0 + DAY))])
+
+    def test_failure_after_correction_post_does_not_leave_partial_journal(self):
+        self.open_position()
+        self.run_at(T0)
+        self.set_rate(1500)
+        self.run_at(T0 + DAY)
+        self.set_rate(1600)
+        original_post = FxRevaluation._post
+
+        def fail_after_post(*args, **kwargs):
+            original_post(*args, **kwargs)
+            raise RuntimeError('failure after posting')
+
+        with self.db.atomic() as conn:
+            with patch.object(FxRevaluation, '_post', side_effect=fail_after_post):
+                with self.assertRaises(RuntimeError):
+                    FxRevaluation.run(conn, 'admin', T0 + DAY + 1)
+        with self.db.readonly() as conn:
+            self.assertEqual(conn.execute('SELECT COUNT(*) FROM fx_revaluation_corrections').fetchone()[0], 0)
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM accounting_entries WHERE ledger_scope='fx_revaluation' "
+                                          "AND entity_type='revaluation_correction'").fetchone()[0], 0)

@@ -86,7 +86,8 @@ class AdminManager:
                 ("company", "company", "company_code", "share_price"),
                 ("product", "investment", "product_code", "unit_price"),
             ):
-                rows = conn.execute(f"SELECT * FROM {schema}.{table} WHERE status = 'active'").fetchall()
+                trade_filter = " AND trading_status='active' AND legal_form='stock_company'" if schema == "company" else ""
+                rows = conn.execute(f"SELECT * FROM {schema}.{table} WHERE status = 'active'{trade_filter}").fetchall()
                 for row in rows:
                     code = str(row[code_column])
                     if asset_code and code != asset_code:

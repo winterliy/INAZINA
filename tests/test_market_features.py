@@ -603,29 +603,31 @@ class MarketFeatureTests(unittest.TestCase):
         self.assertGreater(state["latent_price"], 200)
 
     def test_explicit_target_price_bridge_reaches_goal_when_random_noise_is_zero(self):
+        self.db.companies.update_share_price("CO", 1000)
         admin = AdminManager(self.db)
-        self.assertTrue(admin.create_market_event("admin", "bad", 10, "CO", 60, now=1000, target_price=40)[0])
+        self.assertTrue(admin.create_market_event("admin", "bad", 10, "CO", 60, now=1000, target_price=400)[0])
         observed = []
-        for now, expected in ((1000, 100), (1015, 85), (1030, 70), (1045, 55), (1060, 40)):
+        for now, expected in ((1000, 1000), (1015, 850), (1030, 700), (1045, 550), (1060, 400)):
             self.event_tick_without_noise(now, volatility=.15, market_condition="bull")
             observed.append(self.db.companies.get_company("CO")["share_price"])
             self.assertEqual(observed[-1], expected)
         self.assertEqual(observed, sorted(observed, reverse=True))
 
     def test_explicit_percentage_is_signed_by_event_type_and_supports_fractional_percent(self):
+        self.db.companies.update_share_price("CO", 1000)
         admin = AdminManager(self.db)
         self.assertTrue(admin.create_market_event(
             "admin", "good", 10, "CO", 40, now=1000, target_percent=25.5)[0])
         self.event_tick_without_noise(1020, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 113)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 1128)
         self.event_tick_without_noise(1040, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 126)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 1255)
         self.assertTrue(admin.create_market_event(
             "admin", "bad", 10, "CO", 40, now=1041, target_percent=50)[0])
         self.event_tick_without_noise(1061, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 95)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 942)
         self.event_tick_without_noise(1081, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 63)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 628)
 
     def test_event_progress_survives_new_manager_and_duplicate_ticks_do_not_accumulate(self):
         self.db.assets.register_asset("SPOT", "Spot", "EX", 100, "commodity_spot")
@@ -684,15 +686,16 @@ class MarketFeatureTests(unittest.TestCase):
         self.assertEqual(self.db.companies.get_company("CO")["share_price"], 7000)
 
     def test_event_price_target_with_zero_percent_has_no_event_noise(self):
+        self.db.companies.update_share_price("CO", 1000)
         admin = AdminManager(self.db)
         self.assertTrue(admin.create_market_event(
-            "admin", "bad", 0, "CO", 60, now=1000, target_price=40, target_percent=0)[0])
+            "admin", "bad", 0, "CO", 60, now=1000, target_price=400, target_percent=0)[0])
         with patch("managers.market_manager.standardized_shock", return_value=1), \
              patch("managers.stochastic_price_engine.standardized_shock", return_value=1):
             self.market.update_prices(volatility=.15, market_condition="bull", now=1030)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 70)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 700)
         self.market.update_prices(volatility=.15, market_condition="bull", now=1060)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 40)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 400)
 
     def test_event_asset_code_and_display_name_resolve_without_invalid_asset_error(self):
         admin = AdminManager(self.db)
@@ -704,14 +707,16 @@ class MarketFeatureTests(unittest.TestCase):
                     "SELECT asset_code FROM market_events ORDER BY event_id DESC LIMIT 1")["asset_code"], "CO")
 
     def test_event_delayed_tick_applies_target_even_when_end_was_missed(self):
+        self.db.companies.update_share_price("CO", 1000)
         admin = AdminManager(self.db)
-        self.assertTrue(admin.create_market_event("admin", "bad", 30, "CO", 60, now=1000, target_price=30)[0])
+        self.assertTrue(admin.create_market_event("admin", "bad", 30, "CO", 60, now=1000, target_price=300)[0])
         MarketManager(self.db).update_prices(volatility=.2, market_condition="bull", now=1120)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 30)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 300)
         self.market.update_prices(volatility=0, now=1121)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 100, "once the event is over the 100-won floor applies again")
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 300)
 
     def test_event_maximum_discord_integer_target_remains_exact_in_database_and_market_reader(self):
+        self.db.companies.update_share_price("CO", 1000)
         target = 2 ** 53 - 1
         admin = AdminManager(self.db)
         self.assertTrue(admin.create_market_event(
@@ -721,33 +726,36 @@ class MarketFeatureTests(unittest.TestCase):
         self.assertEqual(self.market.get_asset_info("CO")["price"], target)
 
     def test_legacy_event_resumes_remaining_effect_without_immediate_price_jump(self):
+        self.db.companies.update_share_price("CO", 1000)
         self.db.system.execute("INSERT INTO market_events "
             "(asset_code, event_type, severity, starts_epoch, ends_epoch, created_by) "
             "VALUES ('CO', 'good', 100, 1000, 1060, 'admin')")
         self.event_tick_without_noise(1030, volatility=.2)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 100)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 1000)
         self.market.update_prices(volatility=.2, now=1060)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 110)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 1095)
 
     def test_new_event_replaces_only_its_asset_target_from_current_price(self):
+        self.db.companies.update_share_price("CO", 1000)
         self.db.assets.register_asset("SPOT", "Spot", "EX", 100, "commodity_spot")
         admin = AdminManager(self.db)
         self.assertTrue(admin.create_market_event("admin", "good", 100, None, 100, now=1000)[0])
         self.event_tick_without_noise(1020, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 120)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 1200)
         self.assertEqual(self.db.assets.get_asset_info("SPOT")["price"], 120)
-        self.assertTrue(admin.create_market_event("admin", "bad", 10, "CO", 40, now=1020, target_price=80)[0])
+        self.assertTrue(admin.create_market_event("admin", "bad", 10, "CO", 40, now=1020, target_price=800)[0])
         self.event_tick_without_noise(1040, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 100)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 1000)
         self.assertEqual(self.db.assets.get_asset_info("SPOT")["price"], 140)
         self.event_tick_without_noise(1060, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 80)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 800)
         self.assertEqual(self.db.assets.get_asset_info("SPOT")["price"], 160)
         self.event_tick_without_noise(1100, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 100, "the 80-won event is over: the floor applies again")
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 800)
         self.assertEqual(self.db.assets.get_asset_info("SPOT")["price"], 200)
 
     def test_global_percentage_uses_each_initial_price_and_excludes_fixed_linked_and_expired_assets(self):
+        self.db.companies.update_share_price("CO", 1000)
         self.db.assets.register_asset("SPOT", "Spot", "EX", 200, "commodity_spot")
         self.db.assets.register_asset("FIX", "Fixed", "EX", 1000, "stock")
         self.db.assets.register_asset("OLD", "Expired", "EX", 500, "stock")
@@ -759,12 +767,12 @@ class MarketFeatureTests(unittest.TestCase):
         targets = {row["asset_code"] for row in self.db.system.execute("SELECT asset_code FROM market_event_targets")}
         self.assertEqual(targets, {"CO", "SPOT"})
         self.event_tick_without_noise(1030, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 75)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 750)
         self.assertEqual(self.db.assets.get_asset_info("SPOT")["price"], 150)
         self.assertEqual(self.db.assets.get_asset_info("FIX")["price"], 1000)
         self.assertEqual(self.db.assets.get_asset_info("OLD")["price"], 500)
         self.event_tick_without_noise(1060, volatility=0)
-        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 50)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], 500)
         self.assertEqual(self.db.assets.get_asset_info("SPOT")["price"], 100)
 
     def test_event_rejects_wrong_direction_invalid_and_unavailable_targets(self):
@@ -786,6 +794,7 @@ class MarketFeatureTests(unittest.TestCase):
         self.assertEqual(self.db.system.execute("SELECT * FROM market_event_targets"), [])
 
     def test_explicit_zero_percent_leaves_normal_movement_enabled(self):
+        self.db.companies.update_share_price("CO", 1000)
         admin = AdminManager(self.db)
         self.assertTrue(admin.create_market_event("admin", "good", 10, "CO", 60, now=1000, target_percent=0)[0])
         price = self.db.companies.get_company("CO")["share_price"]
@@ -989,6 +998,7 @@ class MarketFeatureTests(unittest.TestCase):
         self.assertEqual(sum(r["quantity"] for r in self.db.assets.get_user_portfolio("bob")), 2)
 
     def test_funds_track_nav_and_use_subscription_redemption_with_conserved_cash(self):
+        self.db.companies.update_share_price("CO", 1000)
         self.issue("MF", "mutual_fund", underlying="EX", days=0)
         self.issue("IF", "index_fund", underlying="EX", days=0)
         # Reconstruct pre-upgrade synthetic funds; new funds have separate cash.
@@ -998,7 +1008,7 @@ class MarketFeatureTests(unittest.TestCase):
         before = self.db.users.get_user("alice")["cash"] + self.db.users.get_treasury_balance()
         self.assertTrue(self.products.trade_fund("alice", "MF", 5)[0])
         self.assertFalse(self.book.place_limit_order("alice", "MF", "buy", 1, 100)[0])
-        self.db.companies.update_share_price("CO", 120)
+        self.db.companies.update_share_price("CO", 1200)
         self.market.update_prices(volatility=0, now=now + 1)
         self.assertEqual(self.db.products.get_investment("MF")["unit_price"], 120)
         self.assertEqual(self.db.products.get_investment("IF")["unit_price"], 120)

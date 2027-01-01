@@ -20,6 +20,13 @@ WEEKDAYS = trading_hours.normalize({"open": "09:00", "close": "15:30", "days": [
 
 
 class ScheduleTests(unittest.TestCase):
+    def test_session_progress_only_within_a_scheduled_session(self):
+        self.assertEqual(trading_hours.session_progress(WEEKDAYS, kst("2026-11-02 09:00")), 0)
+        self.assertEqual(trading_hours.session_progress(WEEKDAYS, kst("2026-11-02 12:15")), .5)
+        self.assertIsNone(trading_hours.session_progress(WEEKDAYS, kst("2026-11-02 15:30")))
+        self.assertIsNone(trading_hours.session_progress(WEEKDAYS, kst("2026-11-03 10:00")))
+        self.assertIsNone(trading_hours.session_progress({"enabled": False}, 1000))
+
     def test_empty_times_mean_24_hours(self):
         schedule = trading_hours.normalize({"open": "", "close": ""})
         self.assertFalse(schedule["enabled"])

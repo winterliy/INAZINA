@@ -12,7 +12,7 @@ import { Card, Field, changed, date, number, plain, show, text, type Ctx, confir
 type KindField = { key: string; label: string; optional: boolean; text: boolean; choices?: Record<string, string>; terms?: Record<string, Record<string, unknown>> };
 type AdvancedField = { key: string; label: string; type: string };
 type Kind = { kind: string; token: string; label: string; group: "market" | "finance"; family: string; fields: KindField[]; advanced: AdvancedField[]; example: Record<string, unknown>; editable: boolean };
-type Product = { code: string; name: string; kind: string; status: string; exchangeId: string | null; currency: string | null; value: Money | null; fields?: Record<string, unknown>; drProgram?: { underlyingCode: string; receiptType: string; depositaryBank: string; custodian: string; underlyingPerReceipt: number; receiptSupply: number; depositedUnderlyingQuantity: number; custodiedUnderlyingQuantity: number; outstandingReceiptQuantity: number; programStatus: string; underlyingPrice?: Money; underlyingCurrency?: string; referenceValue?: Money; referencePremiumPercent?: number; referenceDeviationAlert?: boolean } };
+type Product = { code: string; name: string; kind: string; status: string; tradingStatus?: string; exchangeId: string | null; currency: string | null; value: Money | null; fields?: Record<string, unknown>; drProgram?: { underlyingCode: string; receiptType: string; depositaryBank: string; custodian: string; underlyingPerReceipt: number; receiptSupply: number; depositedUnderlyingQuantity: number; custodiedUnderlyingQuantity: number; outstandingReceiptQuantity: number; programStatus: string; underlyingPrice?: Money; underlyingCurrency?: string; referenceValue?: Money; referencePremiumPercent?: number; referenceDeviationAlert?: boolean } };
 type DrMovement = { movement_id: number; user_id: string; dr_code: string; underlying_code: string; movement_type: "issue" | "redeem"; dr_quantity: number; underlying_quantity: number; underlying_average_cost_text: string; underlying_currency: string; holder_underlying_average_cost_text: string; holder_underlying_currency: string; recorded_epoch: number };
 type DrCustodyEvent = { event_id: number; reference_key: string; event_sequence: number; event_type: "instruction_received" | "custody_verified" | "settled"; instruction_status: "requested" | "verified" | "settled" | "rejected" | "cancelled" | null; dr_code: string; underlying_code: string; user_id: string; movement_type: "issue" | "redeem"; dr_quantity: number; underlying_quantity: number; recorded_epoch: number };
 type DrCustodyInstruction = { reference_key: string; dr_code: string; underlying_code: string; user_id: string; movement_type: "issue" | "redeem"; dr_quantity: number; underlying_quantity: number; status: "requested" | "verified" | "settled" | "rejected" | "cancelled"; requested_epoch: number; updated_epoch: number; settled_epoch: number | null; settle_after_epoch: number | null; released_epoch: number | null; settlement_attempt_count: number; last_settlement_outcome: "settled" | "failed" | null; last_settlement_detail: string | null; last_status_reason: string | null };
@@ -273,7 +273,7 @@ export function ProductsPage({ group, ctx }: { group: "market" | "finance"; ctx:
   const families = useMemo(() => kinds.filter((kind, index) => kinds.findIndex((other) => other.family === kind.family) === index), [kinds]);
   const visible = useMemo(() => {
     const term = query.trim().toLocaleLowerCase();
-    return products.filter((item) => (showInactive || item.status === "active") &&
+    return products.filter((item) => (showInactive || (item.status === "active" && item.tradingStatus !== "suspended")) &&
       (!term || `${item.code} ${item.name} ${familyLabel(item.kind)} ${item.currency ?? ""} ${item.exchangeId ?? ""}`.toLocaleLowerCase().includes(term)));
   }, [products, query, showInactive, kinds]);
 
@@ -317,6 +317,16 @@ export function ProductsPage({ group, ctx }: { group: "market" | "finance"; ctx:
   }
 
   async function toggle(item: Product) {
+    if (item.status === "active" && item.tradingStatus === "suspended") {
+      if (!await confirmAction(`${item.name} (${item.code})의 거래를 재개할까요? 남아 있는 주문이 다시 체결될 수 있습니다.`)) return;
+      void run(() => api<{ message: string; success: boolean }>(`/api/admin/companies/${encodeURIComponent(item.code)}/trading-status`, {
+        method: "POST", body: JSON.stringify({ tradingStatus: "active" }),
+      }), "거래를 재개하지 못했습니다.", async (result) => {
+        say(plain(result.message), !result.success);
+        if (result.success) await load();
+      });
+      return;
+    }
     const active = item.status !== "active";
     const label = item.kind === "els" && !active ? "모집 취소(청약금 환불)" : active ? "재개" : "거래 중지";
     if (!await confirmAction(`${item.name} (${item.code})을 ${label}할까요?`)) return;
@@ -496,14 +506,18 @@ export function ProductsPage({ group, ctx }: { group: "market" | "finance"; ctx:
           {rows.map((item) => <tr key={`${item.kind}-${item.code}`}>
             <td className="mono">{item.code}</td><td>{item.name}{item.drProgram && <small className="block hint">원주 {item.drProgram.underlyingCode} · 1증서 = {number(item.drProgram.underlyingPerReceipt)}주 · 시뮬레이터 보관 {number(item.drProgram.custodiedUnderlyingQuantity)}주 / 발행 DR 기준 필요 {number(item.drProgram.outstandingReceiptQuantity * item.drProgram.underlyingPerReceipt)}주 · {drBackingShortfall(item.drProgram) > 0 ? <span className="tag warn">보관 부족 {number(drBackingShortfall(item.drProgram))}주</span> : <span className="tag ok">시뮬레이터 수량 충족</span>}{item.drProgram.referenceValue !== undefined && <><br />단순 참고가 {number(item.drProgram.referenceValue)} {item.currency} · 현재가 괴리 {number(item.drProgram.referencePremiumPercent ?? 0)}% (±10% 이상 참고 경보 · 환율·비용·유동성 미반영) {item.drProgram.referenceDeviationAlert && <span className="tag warn">괴리 주의</span>}</>}</small>}</td>
             {columns.map((field) => <td key={field.key} className={field.text ? undefined : "r mono"}>{fieldValue(item.fields?.[field.key])}</td>)}
-            <td><span className={item.status === "active" ? "tag ok" : "tag warn"}>{item.status}</span></td>
+            <td>{item.status === "suspended" || (item.status === "active" && item.tradingStatus === "suspended")
+              ? <span className="tag warn">거래중지</span>
+              : <span className={item.status === "active" ? "tag ok" : "tag warn"}>{item.status}</span>}</td>
           <td className="row-actions">
             {["fund", "indexfund"].includes(item.kind) && <button className="soft small" disabled={busy} onClick={() => { setFundCode(item.code); window.scrollTo({ top: 0, behavior: "smooth" }); }}>펀드 운용</button>}
             {(RELATED[item.kind] ?? []).length > 0 && <select className="mini-select" aria-label="관련 명령어" value="" onChange={(event) => { if (event.target.value) openCommand(event.target.value, item.code); }}><option value="">명령어…</option>{RELATED[item.kind].map(([command, label]) => <option key={command} value={command}>{label} (${command})</option>)}</select>}
             {kindOf(item.kind)?.editable !== false && <button className="soft small" disabled={busy} onClick={() => void startEdit(item)}>수정</button>}
-            {!["matured", "settled", "cancelled", "expired"].includes(item.status) && item.drProgram?.programStatus !== "terminated" && <button className="soft small" disabled={busy} onClick={() => toggle(item)}>{item.status === "active" ? (item.kind === "els" ? "취소" : "중지") : "재개"}</button>}
+            {!["matured", "settled", "cancelled", "expired"].includes(item.status) && item.drProgram?.programStatus !== "terminated" && <button className="soft small" disabled={busy} onClick={() => toggle(item)}>
+              {item.status !== "active" ? "재개" : item.tradingStatus === "suspended" ? "거래재개" : item.kind === "els" ? "취소" : "중지"}
+            </button>}
             {item.kind === "dr" && item.drProgram && item.drProgram.programStatus !== "terminated" && <button className="soft small danger" disabled={busy} onClick={() => terminateDr(item)}>DR 종료</button>}
-            {item.status !== "active" && !item.drProgram && <button className="soft small danger" disabled={busy} title="중지된 상품을 완전히 삭제" onClick={() => purge(item)}>삭제</button>}
+            {item.status !== "active" && item.status !== "suspended" && !item.drProgram && <button className="soft small danger" disabled={busy} title="중지된 상품을 완전히 삭제" onClick={() => purge(item)}>삭제</button>}
           </td>
           </tr>)}
         </tbody></table></div>

@@ -8,6 +8,13 @@ BEGIN
     SELECT id INTO v_id FROM members WHERE user_ref = p_user_ref LIMIT 1;
   IF v_id IS NOT NULL THEN
     START TRANSACTION;
+    DELETE FROM workspace_profiles WHERE member_id=v_id;
+    DELETE FROM workspace_push WHERE member_id=v_id;
+    DELETE FROM workspace_jobs WHERE actor=v_id;
+    DELETE FROM form_answers WHERE member_id=v_id;
+    DELETE FROM chat_reactions WHERE member_id=v_id;
+    DELETE FROM work_bin WHERE actor=v_id;
+    UPDATE workspace_items SET data=JSON_REMOVE(data,'$.borrower','$.since','$.name'),state='open' WHERE kind='assets' AND data->>'$.borrower'=CAST(v_id AS CHAR);
     DELETE FROM mail_recipients WHERE member_id = v_id;
     -- mail already delivered stays in the recipients' boxes (like real mail); a sent message nobody holds any more is removed
     DELETE m FROM mail_messages m WHERE m.sender_id = v_id AND NOT EXISTS (SELECT 1 FROM mail_recipients r WHERE r.message_id = m.id);

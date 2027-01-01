@@ -1,0 +1,108 @@
+.grid.wiki-items {
+  grid-template-columns: minmax(0, 1fr);
+}
+.wiki-items > div {
+  min-width: 0;
+}
+.wiki-items article {
+  margin-bottom: 0;
+}
+.wiki-editor {
+  margin: 16px 0;
+  min-width: 0;
+}
+.wiki-editor .row button {
+  margin: 0;
+  font-size: 14px;
+}
+.wiki-editor textarea {
+  min-height: 280px;
+  margin-top: 12px;
+  font:
+    15px/1.65 ui-monospace,
+    monospace;
+}
+.wiki-body {
+  margin: 18px 0;
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.wiki-body :is(h1, h2, h3, h4, h5, h6) {
+  display: block;
+  margin: 1.2em 0 0.4em;
+  line-height: 1.35;
+}
+.wiki-body h1 {
+  font-size: 1.65em;
+}
+.wiki-body h2 {
+  font-size: 1.38em;
+}
+.wiki-body h3 {
+  font-size: 1.16em;
+}
+.wiki-body > :first-child {
+  margin-top: 0;
+}
+.wiki-body p {
+  margin: 0.6em 0;
+}
+.wiki-body :is(ul, ol) {
+  padding-inline-start: 1.5em;
+}
+.wiki-body input[type="checkbox"] {
+  margin-right: 6px;
+}
+.wiki-body img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+.wiki-body blockquote {
+  margin: 1em 0;
+  padding: 1px 16px;
+  border-left: 3px solid var(--accent);
+  color: var(--muted);
+}
+.wiki-body code {
+  background: var(--fill);
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-size: 0.9em;
+}
+.wiki-body pre {
+  white-space: pre;
+  overflow: auto;
+  background: var(--fill);
+  padding: 14px;
+  border-radius: 10px;
+}
+.wiki-body pre code {
+  padding: 0;
+  background: none;
+}
+.wiki-body table {
+  display: block;
+  overflow-x: auto;
+}
+.wiki-body :is(thead, tbody) {
+  display: table-row-group;
+}
+.wiki-body tr {
+  display: table-row;
+}
+.wiki-body :is(th, td) {
+  display: table-cell;
+  padding: 7px 12px;
+  border: 1px solid var(--line);
+  min-width: 6em;
+}
+.wiki-body :is(th, td):not([align]) {
+  text-align: left;
+}
+.wiki-body td {
+  font-weight: normal;
+}
+.wiki-body th {
+  background: var(--fill);
+}

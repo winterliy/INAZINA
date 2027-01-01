@@ -8,6 +8,8 @@ from database.user_db import ACTIVE_OR_TREASURY
 from functions.money import (parse_currency_money, currency_precision,
                              to_minor_units, from_minor_units)
 from managers.market_session_manager import MarketSessionManager
+from managers.price_guard import STOCK_HALT_PRICE
+from managers.stock_halt import halt_stock
 from managers.rate_manager import RateManager
 
 
@@ -397,7 +399,7 @@ class OrderBookManager:
                             "treasury_bond" if source == "treasury_bond" else "user_asset"
                         ),
                     )
-                    self._apply_execution_price(
+                    halted = self._apply_execution_price(
                         conn, incoming["asset_code"], ExactDecimal(reference_price), now
                     )
                     conn.execute(
@@ -409,6 +411,8 @@ class OrderBookManager:
                     fill_count += 1
                     filled_quantity += quantity
                     traded_value += reference_price * quantity
+                    if halted:
+                        break
                     continue
             if not maker:
                 break
@@ -446,7 +450,7 @@ class OrderBookManager:
                     "treasury_bond" if inventory_source == "treasury_bond" else "user_asset"
                 ),
             )
-            self._apply_execution_price(
+            halted = self._apply_execution_price(
                 conn, incoming["asset_code"], ExactDecimal(execution_price), now
             )
             conn.execute(
@@ -457,6 +461,8 @@ class OrderBookManager:
             fill_count += 1
             filled_quantity += quantity
             traded_value += execution_price * quantity
+            if halted:
+                break
         return fill_count, filled_quantity, traded_value
 
     @staticmethod
@@ -687,21 +693,28 @@ class OrderBookManager:
 
     @staticmethod
     def _apply_execution_price(conn, asset_code, execution_price, now):
-        """Make the last execution the reference price for ordinary listings."""
+        """Update the quote and return whether this fill halted further matching."""
         record_price = False
         market_asset = conn.execute(
-            "SELECT is_fixed FROM assets.market_assets WHERE code = ?", (asset_code,)
+            "SELECT is_fixed,price,type FROM assets.market_assets WHERE code = ?", (asset_code,)
         ).fetchone()
         if market_asset and not int(market_asset["is_fixed"] or 0):
+            if (execution_price <= STOCK_HALT_PRICE < market_asset["price"]
+                    and str(market_asset["type"]).strip().lower() in {"stock", "주식"}
+                    and halt_stock(conn, asset_code, execution_price, now, standalone=True)):
+                return True
             conn.execute(
                 "UPDATE assets.market_assets SET price = ? WHERE code = ? AND is_fixed = 0",
                 (execution_price, asset_code),
             )
             record_price = True
         company = conn.execute(
-            "SELECT is_fixed FROM company.company WHERE company_code = ?", (asset_code,)
+            "SELECT is_fixed,share_price FROM company.company WHERE company_code = ?", (asset_code,)
         ).fetchone()
         if company and not int(company["is_fixed"] or 0):
+            if (execution_price <= STOCK_HALT_PRICE < company["share_price"]
+                    and halt_stock(conn, asset_code, execution_price, now)):
+                return True
             conn.execute(
                 "UPDATE company.company SET share_price = ? "
                 "WHERE company_code = ? AND is_fixed = 0",
@@ -741,6 +754,7 @@ class OrderBookManager:
                 "ON CONFLICT(asset_code, recorded_epoch) DO UPDATE SET price = excluded.price",
                 (asset_code, execution_price, now),
             )
+        return False
 
     def _settle_fill(self, conn, buy_order, sell_order, quantity, execution_price, now):
         buyer_id = str(buy_order["user_id"])
@@ -1070,11 +1084,9 @@ class OrderBookManager:
                 scheduled = conn.execute("SELECT * FROM market_orders WHERE order_kind='asset' AND status='scheduled' "
                                          "ORDER BY created_epoch ASC, order_id ASC").fetchall()
                 for order in scheduled:
-                    asset, source = self.user_manager._asset_row(conn, order['asset_code'])
-                    exchange_id = MarketSessionManager.exchange_for_asset(conn, order['asset_code'])
-                    state = MarketSessionManager.process_conn(conn, now, exchange_id) if exchange_id else {'status': 'open'}
-                    if state['status'] != 'open':
+                    if MarketSessionManager(self.db).trading_error(conn, now, asset_code=order['asset_code']):
                         continue
+                    asset, source = self.user_manager._asset_row(conn, order['asset_code'])
                     valid = bool(asset) and (
                         asset['status'] == 'active' if order['side'] == 'buy'
                         else asset['status'] in {'active', 'matured'}

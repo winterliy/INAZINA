@@ -217,7 +217,7 @@ class ForeignSecuritiesManager:
                 tax_amount=tax, seller_proceeds=proceeds,
                 wallet_watermark=wallet_watermark,
             )
-            self.book._apply_execution_price(conn,asset['code'],ExactDecimal(price),now)
+            halted = self.book._apply_execution_price(conn,asset['code'],ExactDecimal(price),now)
             conn.execute(
                 "INSERT INTO assets.market_trade_history "
                 "(asset_code, side, quantity, price, recorded_epoch) "
@@ -227,4 +227,6 @@ class ForeignSecuritiesManager:
             if source=='company':
                 self.users._refresh_max_shareholder(conn,asset['code'])
             filled += quantity
+            if halted:
+                break
         return filled

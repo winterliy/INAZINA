@@ -1,6 +1,4 @@
-> **⛔ 개발 중지 (2026-11-29): 워크스페이스(work.inazina.localhost)는 실용성이 없다고 판단해 개발을 중지했다. 코드는 지우지 않고 남겨 두었으며, 새 기능 개발과 유지보수는 하지 않는다.** 이 문서는 당시의 구상과 결정을 기록으로 남긴 것이다.
-
-# work.inazina.localhost — 워크스페이스 플랫폼 구성요소 정리
+# workspace.inazina.localhost — 워크스페이스 플랫폼 구성요소 정리
 
 Google Workspace / Microsoft 365 / NAVER WORKS / Dooray 공통 요소를 모은 목록이다.
 어느 기능을 먼저 만들지는 아직 정해지지 않았다(우선순위 열은 제안일 뿐).
@@ -35,7 +33,7 @@ Google Workspace / Microsoft 365 / NAVER WORKS / Dooray 공통 요소를 모은 
 ## 3. INAZINA에 붙일 때 이미 있는 것
 
 - 로그인: `id.inazina.localhost` OIDC (docs/sso.md)
-- 입구: `infra/Caddyfile`에 `work.` 블록이 보류 상태로 자리만 있음
+- 입구: `infra/Caddyfile`에 `workspace.` 블록이 보류 상태로 자리만 있음
 - 프런트: `apps/` 아래 Vite+React 앱 구조(dashboard, hts, id, site, wl), API는 `apps/api`(4312)
 - 알림/공지/게시판/탈퇴 처리 로직
 
@@ -45,7 +43,7 @@ Google Workspace / Microsoft 365 / NAVER WORKS / Dooray 공통 요소를 모은 
 - 제외: 화상회의, 전화, 앱 연동
 - 앱: `apps/work` 로 분리
 - DB: 보안상 본 DB(PostgreSQL)와 분리한 MySQL 8.4. 데이터 폴더 `database/work-mysql/`, `127.0.0.1:3307` 전용, 관리 스크립트 `tools/work_mysql.sh`, 스키마 `apps/work/db/schema.sql`
-- 구현됨(2026-11-28): work API(`apps/work/server`, 4317), Caddy `work.` 블록, 화면 12개(`apps/work/src`), start_all 연결
+- 구현됨(2026-11-28): work API(`apps/work/server`, 4317), Caddy `workspace.` 블록, 화면 12개(`apps/work/src`), start_all 연결
 - 안전장치: 백업(`scheduled_backup.sh`에 MySQL 덤프 + `database/work-files` 증분 복사), 탈퇴(work API: 드라이브 파일 삭제 → `work_withdraw` 프로시저로 익명화), 스키마(API 시작 시 자동 생성)
 - 탈퇴 정책: 개인 데이터(받은 메일, 메신저, 드라이브, 문서, 연락처 등) 삭제, 결재·근태·휴가·게시글·감사 로그는 '탈퇴한 사용자'로 익명화 후 보존
 - 대외 메일: `docs/work-external-mail-plan.md`

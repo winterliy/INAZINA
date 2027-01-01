@@ -9,6 +9,7 @@ consolidation: renamed, folded and merged tables, dropped duplicates.
 """
 import sqlite3
 import sys
+from contextlib import closing
 from decimal import Decimal
 from pathlib import Path
 
@@ -75,10 +76,9 @@ def _advance_identities(target, table):
 
 def load(source_path, dsn):
     schema_sql, _ = build(source_path)
-    source = sqlite3.connect(f"file:{source_path}?mode=ro", uri=True)
-    source.row_factory = sqlite3.Row
     report = []
-    with psycopg.connect(dsn) as target:
+    with closing(sqlite3.connect(f"file:{source_path}?mode=ro", uri=True)) as source, psycopg.connect(dsn) as target:
+        source.row_factory = sqlite3.Row
         target.execute("DROP SCHEMA IF EXISTS public CASCADE")
         target.execute("CREATE SCHEMA public")
         target.execute(schema_sql)

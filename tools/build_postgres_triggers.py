@@ -292,6 +292,32 @@ def _function(name, body, returns):
             f"BEGIN\n{body}\n    RETURN {returns};\nEND $$;")
 
 
+def _quote_normalizer(fn, name, table, block, columns, watched):
+    """Hoist a repeated scale lookup within one row only. Never cache across writes."""
+    if table not in {"company", "market_price_history", "market_assets", "investment"}:
+        return _function(fn, block, "NEW")
+    money = name in {f"trg_{table}_currency_money_insert", f"trg_{table}_currency_money_update"}
+    if not money and "_minor_authority_" not in name:
+        return _function(fn, block, "NEW")
+    # Both the check and the assignment use COALESCE((SELECT ...), 0).
+    # Keep the original SQL when the two expressions aren't identical.
+    lookups = re.findall(r"\(SELECT decimal_places FROM currencies WHERE code = [^;\n]+?\)(?=, 0\) (?:AS INT|WHEN 0))", block)
+    if len(lookups) < 2 or len(set(lookups)) != 1:
+        return _function(fn, block, "NEW")
+    prefix = []
+    if watched:
+        unchanged = " AND ".join(f'NEW."{c}" IS NOT DISTINCT FROM OLD."{c}"' for c in watched)
+        prefix.append(f"    IF {unchanged} THEN RETURN NEW; END IF;")
+    if money:
+        # All supported scales are 0..6. Integer amounts already satisfy the
+        # rounding rule for every scale. NULL still goes through COALESCE.
+        whole = " AND ".join(f'NEW."{c}" = TRUNC(NEW."{c}")' for c in columns)
+        prefix.append(f"    IF {whole} THEN RETURN NEW; END IF;")
+    prefix.append(f"    quote_places := {lookups[0]};")
+    body = "\n".join([*prefix, block.replace(lookups[0], "quote_places")])
+    return _function(fn, body, "NEW").replace("\nBEGIN\n", "\nDECLARE quote_places integer;\nBEGIN\n", 1)
+
+
 def translate(conn):
     """PostgreSQL text for every portable trigger, and the names skipped with reasons."""
     out, skipped = [PRELUDE.strip()], []
@@ -320,6 +346,7 @@ def translate(conn):
         if table in DROPPED or any(re.search(rf"\b{re.escape(t)}\b", body, re.I) for t in DROPPED):
             skipped.append((name, "uses a dropped table"))
             continue
+        watched = []
         if event.startswith("UPDATE OF"):
             # SQLite fires UPDATE OF when another trigger's UPDATE writes the column; here a
             # BEFORE trigger may change it through NEW instead, which PostgreSQL's UPDATE OF
@@ -358,7 +385,7 @@ def translate(conn):
             if normalize:
                 assign = "\n".join(f"        NEW.\"{column}\" := {value};" for column, value in normalize)
                 block = f"    IF ({condition}) THEN\n{assign}\n    END IF;" if condition else textwrap.dedent(assign).replace("\n", "\n    ").join(("    ", ""))
-                out.append(_function(fn, block, "NEW"))
+                out.append(_quote_normalizer(fn, name, table, block, [col for col, _ in normalize], watched))
                 out.append(f'CREATE TRIGGER {_identifier(name)} BEFORE {event} ON "{target_table(table)}" '
                            f"FOR EACH ROW EXECUTE FUNCTION {fn}();")
                 continue

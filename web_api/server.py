@@ -1,5 +1,6 @@
 """Private, read-only HTTP adapter for the existing SQLite database."""
 
+import atexit
 import hmac
 import functools
 import hashlib
@@ -39,7 +40,7 @@ from functions.dr_pricing import (
 )
 from functions.admin_audit import record_admin_audit
 from functions.performance import log_slow
-from web_api import admin_logins, board, documents, governance
+from web_api import admin_logins, board, documents, governance, market_quotes
 from functions.time_utils import validate_epoch
 _domain = None
 _domain_lock = threading.Lock()
@@ -87,6 +88,7 @@ class SingleFlightTTL:
 
 
 _read_cache = SingleFlightTTL(float(os.environ.get("INAZINA_READ_CACHE_SECONDS", "0.25")))
+_quote_cache = SingleFlightTTL(0.1)
 _organization_graph_cache = SingleFlightTTL(1.5)
 
 
@@ -1074,21 +1076,32 @@ def exchange_indexes():
         return result
 
 
-def instruments(include_inactive=False):
+def instruments(include_inactive=False, *, only_code=None):
+    """Build the same instrument metadata for the full list or one chart."""
     # Ensure additive schema migrations have run before the read-only adapter
     # selects newly introduced fund metadata.
     domain()
     status_clause = "" if include_inactive else " WHERE status='active'"
+    asset_clause = "" if include_inactive else " WHERE status IN ('active','suspended')"
+    params = () if only_code is None else (only_code,)
     with connect_readonly() as connection:
         rows = []
-        for query in (
-            f"SELECT code,name,type,price,exchange_id,quote_currency,status,'market_assets' AS source,NULL AS fund_category FROM market_assets{status_clause}",
-            f"SELECT company_code AS code,name,'stock' AS type,share_price AS price,exchange_id,quote_currency,status,'company' AS source,NULL AS fund_category FROM company{status_clause}",
-            f"SELECT product_code AS code,name,product_type AS type,unit_price AS price,exchange_id,quote_currency,status,'investment' AS source,fund_category FROM investment{status_clause}",
-            f"SELECT product_code AS code,name,'국채' AS type,market_price AS price,exchange_id,quote_currency,status,'treasury_bond' AS source,NULL AS fund_category,face_value,annual_rate,maturity_days,coupon_frequency_days,day_count_convention,credit_spread,liquidity_spread,created_at FROM treasury_bond_products{status_clause}",
+        for key, query in (
+            ("code", f"SELECT code,name,type,price,exchange_id,quote_currency,status,'market_assets' AS source,NULL AS fund_category FROM market_assets{asset_clause}"),
+            ("company_code", "SELECT company_code AS code,name,'stock' AS type,share_price AS price,exchange_id,quote_currency,"
+             "CASE WHEN status='active' THEN trading_status ELSE status END AS status,"
+             f"'company' AS source,NULL AS fund_category FROM company{status_clause}"),
+            ("product_code", f"SELECT product_code AS code,name,product_type AS type,unit_price AS price,exchange_id,quote_currency,status,'investment' AS source,fund_category FROM investment{status_clause}"),
+            ("product_code", f"SELECT product_code AS code,name,'국채' AS type,market_price AS price,exchange_id,quote_currency,status,'treasury_bond' AS source,NULL AS fund_category,face_value,annual_rate,maturity_days,coupon_frequency_days,day_count_convention,credit_spread,liquidity_spread,created_at FROM treasury_bond_products{status_clause}"),
         ):
-            rows.extend(dict(row) for row in connection.execute(query).fetchall())
+            if params:
+                query += (" WHERE " if include_inactive else " AND ") + key + "=?"
+            rows.extend(dict(row) for row in connection.execute(query, params))
+        if not rows:
+            return []
+        types = {row["type"] for row in rows}
         components = {}
+        dr_filter = " WHERE dr_code=?" if params else ""
         dr_programs = {
             row["dr_code"]: {
                 "underlyingCode": row["underlying_code"],
@@ -1103,9 +1116,9 @@ def instruments(include_inactive=False):
                 "programStatus": row["program_status"],
             }
             for row in connection.execute(
-                "SELECT * FROM depositary_receipts ORDER BY dr_code"
+                f"SELECT * FROM depositary_receipts{dr_filter} ORDER BY dr_code", params
             ).fetchall()
-        }
+        } if "depositary_receipt" in types else {}
         dr_custody = {
             row["dr_code"]: {
                 "underlying": int(row["underlying_quantity"] or 0),
@@ -1115,43 +1128,44 @@ def instruments(include_inactive=False):
                 "SELECT dr_code,SUM(CASE WHEN movement_type='issue' THEN underlying_quantity "
                 "ELSE -underlying_quantity END) AS underlying_quantity,"
                 "SUM(CASE WHEN movement_type='issue' THEN dr_quantity ELSE -dr_quantity END) AS receipt_quantity "
-                "FROM depositary_receipt_movements GROUP BY dr_code"
+                f"FROM depositary_receipt_movements{dr_filter} GROUP BY dr_code", params
             ).fetchall()
-        }
+        } if dr_programs else {}
         for code, program in dr_programs.items():
             program["custodiedUnderlyingQuantity"] = max(0, dr_custody.get(code, {}).get("underlying", 0))
             program["outstandingReceiptQuantity"] = max(0, dr_custody.get(code, {}).get("receipts", 0))
-        for row in connection.execute(
-            "SELECT product_code,asset_code,weight,asset_class FROM fund_components "
-            "ORDER BY product_code,asset_code"
-        ).fetchall():
-            components.setdefault(row["product_code"], []).append({
-                "assetCode": row["asset_code"], "weight": float(row["weight"]),
-                "assetClass": row["asset_class"],
-            })
+        if "mutual_fund" in types:
+            fund_filter = " WHERE product_code=?" if params else ""
+            for row in connection.execute(
+                f"SELECT product_code,asset_code,weight,asset_class FROM fund_components{fund_filter} "
+                "ORDER BY product_code,asset_code", params
+            ):
+                components.setdefault(row["product_code"], []).append({
+                    "assetCode": row["asset_code"], "weight": float(row["weight"]),
+                    "assetClass": row["asset_class"],
+                })
         from managers.trading_warning_manager import TradingWarnings, LEVELS
         has_warnings = connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='trading_warnings'").fetchone()
-        warnings = TradingWarnings.active(connection) if has_warnings else {}
+        warnings = TradingWarnings.active(connection, asset_code=only_code) if has_warnings else {}
         # 24-hour activity for the 나루 "실시간 추천" list: price change and traded value.
         since = int(time.time()) - 86400
         # One index seek per instrument (asset_code, recorded_epoch) instead of
         # grouping every row of the last day (~750k).
         opening = {}
         if _table_exists(connection, "market_price_history"):
-            # Same seek per instrument, but all codes in one statement (was one round trip per instrument).
+            # A stable query shape avoids parsing a different UNION for every list size.
             codes = sorted({row["code"] for row in rows})
-            for start in range(0, len(codes), 200):
-                chunk = codes[start:start + 200]
-                for code, price in connection.execute(
-                        "SELECT c.code, (SELECT price FROM market_price_history WHERE asset_code=c.code AND recorded_epoch>=? "
-                        "ORDER BY recorded_epoch LIMIT 1) FROM (" + " UNION ALL ".join("SELECT ? AS code" for _ in chunk) + ") c",
-                        (since, *chunk)):
-                    if price is not None:
-                        opening[code] = price
+            for code, price in connection.execute(
+                    "SELECT c.code, (SELECT price FROM market_price_history WHERE asset_code=c.code AND recorded_epoch>=? "
+                    "ORDER BY recorded_epoch LIMIT 1) FROM UNNEST(CAST(? AS TEXT ARRAY)) AS c(code)",
+                    (since, codes)):
+                if price is not None:
+                    opening[code] = price
+        trade_filter = " AND asset_code=?" if params else ""
         traded = {code: (value, count, volume) for code, value, count, volume in connection.execute(
             "SELECT asset_code,SUM(quantity*price),COUNT(*),SUM(quantity) FROM market_trade_history "
-            "WHERE recorded_epoch>=? GROUP BY asset_code", (since,))} if _table_exists(connection, "market_trade_history") else {}
+            f"WHERE recorded_epoch>=?{trade_filter} GROUP BY asset_code", (since, *params))} if _table_exists(connection, "market_trade_history") else {}
         for row in rows:
             if row["source"] == "treasury_bond":
                 try:
@@ -1222,9 +1236,11 @@ def instruments(include_inactive=False):
                 row["warning"] = {"level": warning["level"], "label": LEVELS[warning["level"]],
                                   "reason": warning["reason"], "expiresEpoch": warning["expires_epoch"]}
         # Exchange-rate assets name the currency they price, so search can show the rate.
-        has_currencies = connection.execute(
+        has_currencies = "forex" in types and connection.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='currencies'").fetchone()
-        currency_by_asset = ({asset: code for code, asset in connection.execute("SELECT code,asset_code FROM currencies")}
+        currency_filter = " WHERE asset_code=?" if params else ""
+        currency_by_asset = ({asset: code for code, asset in connection.execute(
+            f"SELECT code,asset_code FROM currencies{currency_filter}", params)}
                              if has_currencies else {})
         for row in rows:
             if row["type"] == "forex" and row["code"] in currency_by_asset:
@@ -1285,6 +1301,7 @@ def domain():
                     admin_manager=bot.admin_mgr,
                     bot=bot,
                 )
+                atexit.register(db.close)
     return _domain
 
 
@@ -1295,7 +1312,7 @@ def admin_overview():
         ).fetchone()[0]
         active_assets = connection.execute(
             "SELECT (SELECT COUNT(*) FROM market_assets WHERE status='active') + "
-            "(SELECT COUNT(*) FROM company WHERE status='active') + "
+            "(SELECT COUNT(*) FROM company WHERE status='active' AND trading_status='active') + "
             "(SELECT COUNT(*) FROM investment WHERE status='active') + "
             "(SELECT COUNT(*) FROM treasury_bond_products WHERE status='active')"
         ).fetchone()[0]
@@ -1309,9 +1326,8 @@ def admin_overview():
         from managers.capital_markets_manager import CapitalMarketsManager
         deficits = CapitalMarketsManager.bank_deficits(connection)
         from managers.market_manager import recent_floor_actions
-        from managers.price_guard import PriceGuardConfig
-        settings = {row[0]: row[1] for row in connection.execute("SELECT key, value FROM settings WHERE key LIKE 'price_%'").fetchall()}
-        price_floor = {"floor": PriceGuardConfig.from_settings(settings).floor, "actions": recent_floor_actions(connection, since=int(time.time()) - 7 * 86400)}
+        from managers.price_guard import STOCK_HALT_PRICE
+        price_floor = {"floor": STOCK_HALT_PRICE, "actions": recent_floor_actions(connection, since=int(time.time()) - 7 * 86400)}
     return {
         "activeUsers": int(active_users),
         "activeInstruments": int(active_assets),
@@ -1611,30 +1627,40 @@ def admin_dr_deviation_history(limit=100, dr_code=None):
         return DrDeviationMonitorManager.history_conn(connection, limit, dr_code)
 
 
+def _quote_row(connection, code):
+    """Only the stored quote and trading state. Bond risk metrics belong to the full instrument."""
+    # The one-second stock poll needs a single indexed lookup across the
+    # two listing tables. Only plan the product queries on a miss.
+    row = connection.execute(
+        "SELECT code,price,quote_currency,status FROM market_assets WHERE code=? AND status IN ('active','suspended') "
+        "UNION ALL SELECT company_code,share_price,quote_currency,trading_status FROM company "
+        "WHERE company_code=? AND status='active' LIMIT 1", (code, code),
+    ).fetchone()
+    if row is not None:
+        return row
+    return connection.execute(
+        "SELECT product_code AS code,unit_price AS price,quote_currency,status FROM investment "
+        "WHERE product_code=? AND status='active' "
+        "UNION ALL SELECT product_code,market_price,quote_currency,status FROM treasury_bond_products "
+        "WHERE product_code=? AND status='active' LIMIT 1", (code, code),
+    ).fetchone()
+
+
 def instrument_quote(code):
-    """The latest price of one instrument, for checking right before an order. The full instruments() list is far
-    heavier, so a plain stock, asset or investment product is read straight from its own row; bonds are valued
-    inside instruments(), so they take that path. None when the code is not an active instrument."""
+    """Read the latest quote, including a frozen price during a trading halt."""
     domain()
     as_of = int(time.time())
     with connect_readonly() as connection:
-        for query in (
-            "SELECT code,price,quote_currency FROM market_assets WHERE code=? AND status='active'",
-            "SELECT company_code AS code,share_price AS price,quote_currency FROM company WHERE company_code=? AND status='active'",
-            "SELECT product_code AS code,unit_price AS price,quote_currency FROM investment WHERE product_code=? AND status='active'",
-        ):
-            row = connection.execute(query, (code,)).fetchone()
-            if row:
-                return {"code": row["code"], "price": row["price"], "quoteCurrency": row["quote_currency"], "asOf": as_of}
-    row = next((item for item in instruments() if item["code"] == code), None)
-    return None if row is None else {"code": row["code"], "price": row["price"],
-                                     "quoteCurrency": row.get("quote_currency"), "asOf": as_of}
+        row = _quote_row(connection, code)
+    return None if row is None else {"code": row["code"], "price": row["price"], "status": row["status"],
+                                     "quoteCurrency": row["quote_currency"], "asOf": as_of}
 
 
 def book(code):
-    if not any(row["code"] == code for row in instruments()):
-        return None
+    domain()
     with connect_readonly() as connection:
+        if _quote_row(connection, code) is None:
+            return None
         rows = connection.execute(
             "SELECT side,limit_price,SUM(remaining_quantity) AS quantity,COUNT(*) AS order_count "
             "FROM market_orders WHERE asset_code=? AND status IN ('open','partial') "
@@ -1653,16 +1679,18 @@ MAX_CANDLES = 500
 
 
 def candles(connection, code, start, interval):
-    """OHLC buckets aggregated in SQLite so long ranges never load every tick."""
+    """Fetch two indexed endpoints per bucket, even before a new partition is analyzed."""
     rows = connection.execute(
         "WITH buckets AS ("
         " SELECT (recorded_epoch/?)*? AS bucket,MIN(recorded_epoch) AS first_epoch,"
         " MAX(recorded_epoch) AS last_epoch,MIN(price) AS low,MAX(price) AS high,COUNT(*) AS ticks"
         " FROM market_price_history WHERE asset_code=? AND recorded_epoch>=? GROUP BY bucket"
         " ORDER BY bucket DESC LIMIT ?)"
-        " SELECT b.bucket,o.price AS open,b.high,b.low,c.price AS close,b.ticks FROM buckets b"
-        " JOIN market_price_history o ON o.asset_code=? AND o.recorded_epoch=b.first_epoch"
-        " JOIN market_price_history c ON c.asset_code=? AND c.recorded_epoch=b.last_epoch"
+        " SELECT b.bucket,"
+        " (SELECT price FROM market_price_history WHERE asset_code=? AND recorded_epoch=b.first_epoch) AS open,"
+        " b.high,b.low,"
+        " (SELECT price FROM market_price_history WHERE asset_code=? AND recorded_epoch=b.last_epoch) AS close,"
+        " b.ticks FROM buckets b"
         " ORDER BY b.bucket",
         (interval, interval, code, start, MAX_CANDLES, code, code),
     ).fetchall()
@@ -1699,6 +1727,24 @@ def chart_catalog():
             "lower": [{"key": key, "label": label} for key, label in LOWER_INDICATORS.items()]}
 
 
+def _chart_points(connection, code, start):
+    """Sample the latest 5,000 prices before transfer, retaining both endpoints."""
+    # n - pos is the zero-based offset from the oldest tick in this window.
+    # The candle query still reads every tick, including intrabar highs/lows.
+    rows = connection.execute(
+        "WITH latest AS ("
+        " SELECT recorded_epoch,price FROM market_price_history "
+        " WHERE asset_code=? AND recorded_epoch>=? ORDER BY recorded_epoch DESC LIMIT 5000"
+        "), ranked AS ("
+        " SELECT recorded_epoch,price,ROW_NUMBER() OVER (ORDER BY recorded_epoch DESC) AS pos,"
+        " COUNT(*) OVER () AS n FROM latest"
+        ") SELECT recorded_epoch,price FROM ranked "
+        "WHERE pos=1 OR MOD(n-pos,(n+1199)/1200)=0 ORDER BY recorded_epoch",
+        (code, start),
+    )
+    return [{"time": int(row["recorded_epoch"]), "price": native_value(row["price"])} for row in rows]
+
+
 def chart(code, range_key, interval=None, upper=(), lower=(), with_catalog=False):
     if range_key not in CHART_RANGES:
         raise ValueError("unsupported_chart_range")
@@ -1706,25 +1752,16 @@ def chart(code, range_key, interval=None, upper=(), lower=(), with_catalog=False
         interval = DEFAULT_CANDLE_INTERVAL[range_key]
     if interval not in CANDLE_INTERVALS:
         raise ValueError("unsupported_candle_interval")
-    item = next((row for row in instruments() if row["code"] == code), None)
+    item = next(iter(instruments(only_code=code)), None)
     if not item:
         return None
     start = 0 if CHART_RANGES[range_key] is None else int(time.time()) - CHART_RANGES[range_key]
     with connect_readonly() as connection:
-        rows = connection.execute(
-            "SELECT recorded_epoch,price FROM market_price_history "
-            "WHERE asset_code=? AND recorded_epoch>=? ORDER BY recorded_epoch DESC LIMIT 5000",
-            (code, start),
-        ).fetchall()
+        points = _chart_points(connection, code, start)
         candle_rows = candles(connection, code, start, interval)
         volumes = candle_volumes(connection, code, candle_rows[0]["time"], interval) if candle_rows else {}
     for row in candle_rows:
         row["volume"] = volumes.get(row["time"], 0.0)
-    points = [{"time": int(row["recorded_epoch"]), "price": native_value(row["price"])}
-              for row in reversed(rows)]
-    if len(points) > 1200:
-        stride = math.ceil(len(points) / 1200)
-        points = points[::stride] + ([points[-1]] if points[-1] != points[::stride][-1] else [])
     return {"instrument": item, "points": points, "candles": candle_rows,
             "interval": interval, "range": range_key,
             "indicators": chart_indicators(candle_rows, upper, lower),
@@ -1851,6 +1888,8 @@ def execute_order(user_id, payload):
         latest = instrument_quote(code)
         if latest is None:
             raise ValueError("종목을 찾을 수 없습니다.")
+        if latest.get("status") == "suspended":
+            raise ValueError("거래중지 종목입니다.")
         latest_price = native_value(latest["price"])
         if latest_price != price:
             raise PriceChanged(latest_price)
@@ -1957,7 +1996,7 @@ def set_instrument_status(actor, code, payload):
     status = payload.get("status") if isinstance(payload, dict) else None
     if status not in {"active", "inactive"}:
         raise ValueError("status must be active or inactive")
-    item = next((row for row in instruments(include_inactive=True) if row["code"] == code), None)
+    item = next(iter(instruments(include_inactive=True, only_code=code)), None)
     if not item:
         return False, "자산 코드를 찾을 수 없습니다."
     category = _instrument_category(code, item, allow_option=True)
@@ -1992,7 +2031,7 @@ def _instrument_category(code, item, allow_option=False):
 def edit_instrument(actor, code, payload):
     if not isinstance(payload, dict) or set(payload) - {"name", "price", "supply", "fundCategory", "components"}:
         raise ValueError("상품 설정 필드를 확인해주세요.")
-    item = next((row for row in instruments(include_inactive=True) if row["code"] == code), None)
+    item = next(iter(instruments(include_inactive=True, only_code=code)), None)
     if not item:
         return False, "자산 코드를 찾을 수 없습니다."
     category = _instrument_category(code, item)
@@ -2903,7 +2942,7 @@ SAVING_FIELDS = ("name", "account_kind", "quote_currency", "interest_rate", "dep
                  "interest_cycle", "compound_type", "issuer", "installment_amount", "installment_cycle_seconds",
                  "kind_terms", "transaction_policy")
 PRODUCT_PROTECTED = {"created_at", "created_epoch", "sold_amount", "writer_id", "contract_id",
-                     "issued_contracts", "status", "product_type", "outstanding_contracts",
+                     "issued_contracts", "status", "trading_status", "product_type", "outstanding_contracts",
                      "collateral_account", "settled_epoch", "max_shareholder_id", "bond_variant"}
 
 
@@ -3014,6 +3053,8 @@ def product_list(group):
                              # The kind's own form columns, so each kind's bento lists what matters for it.
                              "fields": {field: _cell(banks.get(item[field], item[field]) if field == "issuer" else item[field])
                                         for field in _form_fields(kind) if field in item}}
+                if table == "company":
+                    product["tradingStatus"] = item.get("trading_status")
                 if table == "market_assets" and item.get("type") == "depositary_receipt":
                     program = connection.execute(
                         "SELECT * FROM depositary_receipts WHERE dr_code=?", (str(item[key]),)
@@ -3531,12 +3572,19 @@ def company_trading_status(actor, code, trading_status):
     if trading_status not in {"active", "suspended"}:
         raise ValueError("거래 상태는 거래중 또는 거래중지로 지정해주세요.")
     with connect_db(timeout=5) as connection:
+        # Check the stored price under the same writer lock as fills and price ticks.
+        connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
-            "SELECT company_code,name,status,trading_status FROM company "
-            "WHERE company_code=? AND share_class='common'", (str(code),)
+            "SELECT company_code,name,status,trading_status,share_price,"
+            "(quote_currency IS NULL OR quote_currency=base_currency_code()) AS base_quote FROM company "
+            "WHERE company_code=?", (str(code),)
         ).fetchone()
         if not row or row["status"] != "active":
-            raise ValueError("거래 가능한 보통주 법인을 찾을 수 없습니다.")
+            raise ValueError("거래 가능한 주식 종목을 찾을 수 없습니다.")
+        if trading_status == "active" and row["trading_status"] == "suspended":
+            from managers.price_guard import STOCK_HALT_PRICE
+            if row["base_quote"] and (row["share_price"] is None or row["share_price"] <= STOCK_HALT_PRICE):
+                raise ValueError(f"주가를 {STOCK_HALT_PRICE:,}원 초과로 조정한 뒤 거래를 재개해주세요.")
         connection.execute("UPDATE company SET trading_status=? WHERE company_code=?",
                            (trading_status, str(code)))
         _audit_db(connection, actor, "company.trading_status",
@@ -5049,6 +5097,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200, {"indexes": exchange_indexes()})
             elif path == "/internal/market/instruments":
                 self.send_json(200, {"instruments": instruments()})
+            elif path == "/internal/market/quotes":
+                domain()
+                self.send_json(200, _quote_cache.get(("public-quotes",), market_quotes.reader.read))
             elif path == "/internal/market/portfolio":
                 user = identity(internal_user_id(self))
                 if not user:
@@ -5731,6 +5782,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         _DELEGATION.by = unquote(self.headers.get("x-inazina-delegated-by", ""))
+        if urlsplit(self.path).path == "/internal/shop/game":
+            secret = os.environ.get("INAZINA_SHOP_GAME_TOKEN", "")
+            if len(secret) < 32 or not hmac.compare_digest(self.headers.get("x-shop-token", ""), secret):
+                self.send_json(403, {"error": "game_authentication_required"})
+                return
+            from web_api import shop_game
+            try:
+                payload = request_json(self, 32768)
+                with connect_db(timeout=10) as connection:
+                    result = shop_game.handle(connection, payload)
+                self.send_json(200, result)
+            except (ValueError, TypeError, KeyError, AttributeError) as exc:
+                self.send_json(400, {"error": str(exc)})
+            except Exception:
+                logging.exception("Game shop operation failed")
+                self.send_json(500, {"error": "게임 상점 요청 처리 오류"})
+            return
         if not INTERNAL_TOKEN or not hmac.compare_digest(
             self.headers.get("x-inazina-internal-token", ""), INTERNAL_TOKEN
         ):
@@ -5771,6 +5839,16 @@ class Handler(BaseHTTPRequestHandler):
                     nickname=payload.get("nickname", ""), country_id=payload.get("countryId", ""),
                 )
                 self.send_json(201, {"user": user})
+                return
+            if path == "/internal/me/shop":
+                user = identity(verified_id)
+                if not user or user["role"] not in ("admin", "user") or _DELEGATION.by:
+                    self.send_json(403, {"error": "active_user_required"})
+                    return
+                from web_api import shop
+                with connect_db(timeout=10) as connection:
+                    result = shop.run(connection, user, payload)
+                self.send_json(200, result)
                 return
             if path.startswith(("/internal/me/notifications/", "/internal/me/payouts/")):
                 user = identity(verified_id)
@@ -6741,7 +6819,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_json(200 if success else 400, {"success": success, "message": message})
             elif path.startswith("/internal/market/drawings/"):
                 code = unquote(path.removeprefix("/internal/market/drawings/"))
-                if not any(row["code"] == code for row in instruments()):
+                if instrument_quote(code) is None:
                     self.send_json(404, {"error": "instrument_not_found"})
                 else:
                     drawings = save_drawings(user["userId"], code, payload.get("drawings"))

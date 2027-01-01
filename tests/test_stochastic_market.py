@@ -133,6 +133,7 @@ class StochasticMarketTests(unittest.TestCase):
         # Keep these regressions focused on the original GARCH/event path;
         # recurring targets are exercised separately with the layer enabled.
         self.db.system.set_setting("auto_target_enabled", "0")
+        self.db.system.set_setting("stock_movement_enabled", "0")
         self.market = MarketManager(self.db)
         self.db.users.create_user("admin", "Admin", "Nac", 1000000, role="admin")
         self.db.companies.create_company("CO", "Company", "Industry", 100000,
@@ -326,6 +327,22 @@ class StochasticMarketTests(unittest.TestCase):
         self.assertEqual(snapshot(), before)
         self.market.update_prices(now=1001)
         self.assertEqual(self.state()['last_epoch'], 1001)
+
+    def test_price_history_insert_failure_rolls_back_tick(self):
+        self.market.update_prices(now=1000)
+        before_price = self.db.companies.get_company("CO")["share_price"]
+        before_state = self.state()
+        before_history = self.db.assets.execute_one("SELECT COUNT(*) FROM market_price_history")[0]
+        with self.db.atomic() as conn:
+            conn.execute(
+                "CREATE TRIGGER fail_tick_history BEFORE INSERT ON market_price_history "
+                "BEGIN SELECT RAISE(ABORT, 'price history failure'); END"
+            )
+        with self.assertRaisesRegex(sqlite3.Error, "price history failure"):
+            self.market.update_prices(now=1001)
+        self.assertEqual(self.db.companies.get_company("CO")["share_price"], before_price)
+        self.assertEqual(self.state(), before_state)
+        self.assertEqual(self.db.assets.execute_one("SELECT COUNT(*) FROM market_price_history")[0], before_history)
 
     def test_daily_chart_cleanup_preserves_simulation_state(self):
         first = 1790866800  # 2026-10-02 00:00:00 Asia/Seoul.

@@ -94,7 +94,8 @@ def _use_fresh_postgres_database(root, *, empty=False):
         import psycopg
         with psycopg.connect(f"postgresql:///{name}", autocommit=True) as conn:
             tables = [row[0] for row in conn.execute(
-                "SELECT tablename FROM pg_tables WHERE schemaname = 'public'")]
+                "SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace "
+                "AND relkind IN ('r','p') AND NOT relispartition")]
             if tables:
                 conn.execute("TRUNCATE " + ", ".join(f'"{t}"' for t in tables) + " RESTART IDENTITY CASCADE")
 

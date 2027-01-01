@@ -67,6 +67,19 @@ class MarketSessionTests(unittest.TestCase):
         self.assertFalse(self.session.control("admin", "circuit", stage=True, now=1000)[0])
         self.assertEqual(self.session.get_state(now=1000), before)
 
+    def test_market_connection_is_reused_but_a_failed_tick_is_rolled_back_and_discarded(self):
+        with self.market._short_market_transaction("system", now=1000) as first:
+            self.assertTrue(first.in_transaction)
+        self.assertFalse(first.in_transaction)
+        with self.assertRaisesRegex(RuntimeError, "failed tick"):
+            with self.market._short_market_transaction("system", now=1001) as second:
+                self.assertIs(second, first)
+                second.execute("UPDATE company SET share_price=200 WHERE company_code='CO'")
+                raise RuntimeError("failed tick")
+        with self.market._short_market_transaction("system", now=1002) as fresh:
+            self.assertIsNot(fresh, first)
+            self.assertEqual(fresh.execute("SELECT share_price FROM company WHERE company_code='CO'").fetchone()[0], 10000)
+
     def test_invalid_session_epochs_are_rejected_before_market_state_changes(self):
         before = [tuple(row) for row in self.db.system.execute(
             "SELECT * FROM market_exchanges ORDER BY exchange_id"
@@ -149,6 +162,80 @@ class MarketSessionTests(unittest.TestCase):
         with patch.object(self.db, "atomic", side_effect=AssertionError("unexpected writer")):
             states = self.session.process_due(now=1000)
         self.assertEqual(states["CURRENCY"]["status"], "open")
+
+    def test_floor_fill_stops_the_matching_loop_and_reservations_remain_cancellable(self):
+        self.db.assets.add_user_asset("admin", "CO", 2, unit_cost=1000)
+        self.assertTrue(self.book.place_limit_order("alice", "CO", "buy", 1, 100)[0])
+        self.assertTrue(self.book.place_limit_order("bob", "CO", "buy", 1, 99)[0])
+        ok, message = self.book.place_limit_order("admin", "CO", "sell", 2, 99)
+        self.assertTrue(ok, message)
+        self.assertEqual(self.db.companies.get_company("CO")["trading_status"], "suspended")
+        self.assertEqual([tuple(r) for r in self.db.assets.execute(
+            "SELECT price,quantity FROM market_trade_history WHERE asset_code='CO'")], [(100, 1)])
+        self.assertEqual(self.db.system.execute_one("SELECT COUNT(*) FROM price_floor_events")[0], 1)
+        self.assertFalse(self.book.place_limit_order("alice", "CO", "buy", 1, 101)[0])
+        self.assertFalse(self.users.buy_asset("alice", "CO", 1)[0])
+        order = self.db.assets.execute_one("SELECT order_id,status FROM market_orders WHERE user_id='bob'")
+        self.assertEqual(order["status"], "open")
+        self.assertTrue(self.book.cancel_order("bob", order["order_id"])[0])
+        self.assertEqual(self.db.users.get_user("bob")["cash"], 1000000)
+
+    def test_index_writes_only_changed_members_and_drops_halted_stock(self):
+        self.db.companies.create_company("CO2", "Company2", "Industry", 100000, 5000, 1200, "admin", "EX")
+        self.market.update_prices(volatility=0, now=1000)
+        statements = []
+        from database.pg_backend import PgCursor
+        execute = PgCursor.execute
+
+        def trace(cursor, sql, *args, **kwargs):
+            if "market_exchange_index_components" in sql and not sql.startswith("SELECT"):
+                statements.append(sql)
+            return execute(cursor, sql, *args, **kwargs)
+
+        with patch.object(PgCursor, "execute", trace):
+            self.market.update_prices(volatility=0, now=1001)
+        self.assertEqual(statements, [])
+        self.db.companies.execute("UPDATE company SET total_shares=7500 WHERE company_code='CO2'")
+        self.db.companies.update_share_price("CO", 100)
+        self.market.update_prices(volatility=0, now=1002)
+        members = self.db.assets.execute(
+            "SELECT company_code,previous_price,total_shares FROM market_exchange_index_components "
+            "WHERE exchange_id='EX'")
+        self.assertEqual([tuple(r) for r in members], [("CO2", 1200, 7500)])
+        self.assertEqual(self.market.get_exchange_index_info("EX")["index_value"], 1000)
+        self.db.companies.update_share_price("CO2", 1320)
+        self.market.update_prices(volatility=0, now=1003)
+        self.assertEqual(self.market.get_exchange_index_info("EX")["index_value"], 1100)
+        self.db.companies.update_share_price("CO2", 100)
+        self.market.update_prices(volatility=0, now=1004)
+        self.assertFalse(self.db.assets.execute(
+            "SELECT 1 FROM market_exchange_index_components WHERE exchange_id='EX'"))
+
+    def test_exchange_reopen_does_not_activate_a_suspended_stocks_order(self):
+        self.session.control("admin", "close", now=1000)
+        self.assertTrue(self.book.place_limit_order("alice", "CO", "buy", 1, 1000)[0])
+        self.db.companies.update_share_price("CO", 100)
+        self.market.update_prices(now=1001)
+        self.session.control("admin", "open", now=1002)
+        self.book.process_scheduled_orders(now=1003)
+        row = self.db.assets.execute_one("SELECT order_id,status FROM market_orders WHERE user_id='alice'")
+        self.assertEqual(row["status"], "scheduled")
+        self.assertTrue(self.book.cancel_order("alice", row["order_id"])[0])
+        self.assertEqual(self.db.users.get_user("alice")["cash"], 1000000)
+
+    def test_standalone_stock_gap_keeps_execution_price_but_freezes_quote_at_100(self):
+        self.db.assets.register_asset("ST", "Stock", "EX", 120, "stock")
+        self.db.assets.add_user_asset("admin", "ST", 1, unit_cost=120)
+        self.assertTrue(self.book.place_limit_order("alice", "ST", "buy", 1, 95)[0])
+        ok, message = self.book.place_limit_order("admin", "ST", "sell", 1, 95)
+        self.assertTrue(ok, message)
+        self.assertEqual(self.db.assets.get_asset_info("ST")["status"], "suspended")
+        self.assertEqual(self.db.assets.get_asset_info("ST")["price"], 100)
+        self.assertEqual(self.db.assets.execute_one(
+            "SELECT price FROM market_trade_history WHERE asset_code='ST'")[0], 95)
+        self.assertEqual(self.db.assets.execute_one(
+            "SELECT price FROM market_price_history WHERE asset_code='ST'")[0], 100)
+        self.assertIsNone(self.session.trading_error(asset_code="CO"))
 
     def test_manual_halt_freezes_price_history_garch_and_event_then_shifts_once(self):
         self.event(percent=0)

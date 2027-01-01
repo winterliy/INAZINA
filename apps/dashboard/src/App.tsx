@@ -1,3 +1,4 @@
+import { ShopAdmin } from "./ShopAdmin";
 import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { api } from "../../shared/api";
@@ -154,6 +155,7 @@ export default function App() {
         <Suspense fallback={<p className="loading">화면을 불러오는 중…</p>}>
           {page === "home" && <HomePage market={overview?.market} bankDeficits={overview?.bankDeficits ?? []} floorActions={overview?.priceFloor?.actions ?? []} labels={labels} badges={badges.badges} onPage={onPage} />}
           {page === "overview" && <OverviewSection ctx={ctx} overview={overview} audit={audit} />}
+          {page === "shop" && <ShopAdmin />}
           {page === "instruments" && <><Lazy.ProductsPage group="market" ctx={ctx} /><Lazy.WarningsCard ctx={ctx} /></>}
           {page === "finance" && <Lazy.ProductsPage group="finance" ctx={ctx} />}
           {page === "exchanges" && <Lazy.ExchangesPage ctx={ctx} />}

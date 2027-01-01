@@ -3,8 +3,8 @@
 SQLite creates missing tables itself at start-up; PostgreSQL gets its layout from the generated files. So that a new
 table, column, index or trigger in the code reaches a running PostgreSQL database without a manual step, the first
 database start of a process builds the current layout (an empty SQLite database made by the current code, converted by
-tools/build_postgres_schema.py) and adds whatever the live database lacks. It only ever ADDS: existing tables, rows,
-columns and constraints are left alone, and a statement that fails is reported, not forced.
+tools/build_postgres_schema.py) and adds whatever the live database lacks. Existing tables, rows, columns and
+constraints are left alone. Generated quote trigger functions can be refreshed in place.
 
 A fingerprint of the code that defines the schema is stored in ``schema_sync_state``; while it is unchanged the sync
 costs one query. ``python -m database.pg_schema_sync --dry-run`` lists what would be added.
@@ -39,7 +39,8 @@ def fingerprint():
         for path in sorted((ROOT / folder).glob("*.py")):
             digest.update(path.name.encode())
             digest.update(path.read_bytes())
-    digest.update((ROOT / "tools" / "build_postgres_schema.py").read_bytes())
+    for generator in ("build_postgres_schema.py", "build_postgres_triggers.py"):
+        digest.update((ROOT / "tools" / generator).read_bytes())
     return digest.hexdigest()
 
 
@@ -59,7 +60,11 @@ def generate():
 def _statements(schema, triggers):
     tables, indexes, views, constraints, functions, trigger_lines = {}, [], [], [], [], []
     for line in schema.splitlines():
-        if line.startswith("CREATE TABLE "):
+        if line.startswith("CREATE TABLE ") and " PARTITION OF market_price_history " in line:
+            # A fresh parent and its partitions must succeed as one statement
+            # group. Never repartition a populated heap at application startup.
+            tables["market_price_history"] += "\n" + line
+        elif line.startswith("CREATE TABLE "):
             tables[re.match(r'CREATE TABLE "?([A-Za-z0-9_]+)"?', line).group(1)] = line
         elif line.startswith(("CREATE INDEX ", "CREATE UNIQUE INDEX ")):
             indexes.append((re.search(r'INDEX "?([A-Za-z0-9_]+)"? ON "?([A-Za-z0-9_]+)"?', line).groups(), line))
@@ -79,7 +84,8 @@ def _missing_columns(statement, existing):
     """ALTER statements for columns the generated CREATE TABLE has and the live table lacks."""
     import sqlglot
     from sqlglot import exp
-    tree = sqlglot.parse_one(statement, read="postgres")
+    parent = statement.split("\n", 1)[0].removesuffix(" PARTITION BY HASH (asset_code);")
+    tree = sqlglot.parse_one(parent, read="postgres")
     table = tree.this.this.name if hasattr(tree.this, "this") and hasattr(tree.this.this, "name") else None
     out = []
     for column in tree.find_all(exp.ColumnDef):
@@ -91,7 +97,8 @@ def _missing_columns(statement, existing):
 def apply(conn, schema, triggers, dry_run=False):
     """Add what is missing through an autocommit psycopg connection. Returns a summary dict."""
     tables, indexes, views, constraints, functions, trigger_lines = _statements(schema, triggers)
-    summary = {"tables": [], "columns": [], "indexes": [], "views": [], "constraints": [], "triggers": [], "errors": []}
+    summary = {"tables": [], "columns": [], "indexes": [], "views": [], "constraints": [],
+               "triggers": [], "quote_functions": [], "errors": []}
 
     def run(sql, label):
         if dry_run:
@@ -135,9 +142,16 @@ def apply(conn, schema, triggers, dry_run=False):
             summary["constraints"].append(table)
     have_triggers = {row[0] for row in conn.execute("SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")}
     wanted = [item for item in trigger_lines if item[0] not in have_triggers]
-    if wanted:
-        for function in functions:               # replacing is idempotent; the triggers below need their functions
+    installed = dict(conn.execute("SELECT proname,prosrc FROM pg_proc WHERE pronamespace=current_schema()::regnamespace "
+                                  "AND prorettype='trigger'::regtype AND pronargs=0"))
+    for function in functions:
+        if "DECLARE quote_places integer;" in function:
+            name = function.split('"', 2)[1]
+            if installed.get(name) != function.split("$$", 2)[1] and run(function, f"function {name}"):
+                summary["quote_functions"].append(name)
+        elif wanted:
             run(function, "function")
+    if wanted:
         for name, table, statement in wanted:
             if run(statement, f"trigger {name}"):
                 summary["triggers"].append(name)

@@ -1,11 +1,12 @@
 import { LEGACY_PAGE } from "./nav";
 
-export type Page = "home" | "account" | "overview" | "instruments" | "finance" | "exchanges" | "companies" | "organizations" | "users" | "naturalization" | "court" | "feedback" | "board" | "documents" | "credit" | "accounting" | "close" | "alm" | "rates" | "events" | "liquidity" | "commands" | "database" | "security" | "ops" | "controls" | "ownership";
+export type Page = "shop" | "home" | "account" | "overview" | "instruments" | "finance" | "exchanges" | "companies" | "organizations" | "users" | "naturalization" | "court" | "feedback" | "board" | "documents" | "credit" | "accounting" | "close" | "alm" | "rates" | "events" | "liquidity" | "commands" | "database" | "security" | "ops" | "controls" | "ownership";
 
 export const pages: { id: Page; label: string }[] = [
   { id: "home", label: "메인" },
   { id: "account", label: "내 계정" },
   { id: "overview", label: "운영 현황" },
+  { id: "shop", label: "상점 관리" },
   { id: "instruments", label: "종목 · 상품" },
   { id: "finance", label: "금융 상품" },
   { id: "exchanges", label: "거래소" },
@@ -36,6 +37,7 @@ export const subtitles: Record<Page, string> = {
   home: "처리할 일과 시장 상황, 최근 작업을 한눈에 봅니다.",
   account: "관리자 계정의 로그인 정보, 실행 명의와 최근 로그인을 관리합니다.",
   overview: "시장 상태와 서비스 연결을 확인하고 거래소를 제어합니다.",
+  shop: "판매 상품과 재고, 수요별 가격 및 강화 규칙을 관리합니다.",
   instruments: "주식·자산·ETF·선물·채권·펀드·원자재·옵션·ELS를 생성·수정·중지합니다.",
   finance: "저축·대출·통화·외환통장 상품을 생성·수정·중지합니다.",
   exchanges: "거래소별 개장·휴장·서킷브레이커와 소속 국가·지수를 관리합니다.",

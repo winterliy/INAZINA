@@ -306,7 +306,7 @@ class FractionalTradingManager:
             self._add_lot(conn,buyer['user_id'],asset['code'],buyer['funding_account'],units,price)
             self._reduce(conn,buyer,units,currency,now)
             qty = quantity_number(Fraction(units,QUANTITY_SCALE))
-            self.book._apply_execution_price(conn,asset['code'],price,now)
+            halted = self.book._apply_execution_price(conn,asset['code'],price,now)
             conn.execute(
                 "INSERT INTO assets.market_trade_history "
                 "(asset_code, side, quantity, price, recorded_epoch) "
@@ -318,6 +318,8 @@ class FractionalTradingManager:
             count += 1
             filled += units
             value += spent
+            if halted:
+                break
         return count, quantity_number(Fraction(filled,QUANTITY_SCALE)), self._native(value)
 
     def cancel(self, user, order_id):

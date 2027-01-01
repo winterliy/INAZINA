@@ -65,6 +65,7 @@ class AutoTargetMarketTests(unittest.TestCase):
         DBManager.database_dir = Path(self.directory.name)
         self.db = DatabaseManager()
         self.market = MarketManager(self.db)
+        self.db.system.set_setting("stock_movement_enabled", "0")
         self.db.system.set_setting("auto_target_enabled", "1")
         self.db.system.set_setting("garch_market_correlation", "1")
         self.db.users.create_user("admin", "Admin", "Nac", 1000000, role="admin")

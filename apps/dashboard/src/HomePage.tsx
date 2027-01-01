@@ -33,7 +33,7 @@ export function HomePage({ market, bankDeficits, floorActions = [], labels, badg
     { id: "board", title: "게시판 신고 대기", note: "처리하지 않은 신고", count: reports },
     { id: "court", title: "회생 · 파산 접수", note: "접수·심리 중인 신청", count: court },
     { id: "overview", title: "은행 본사 계좌 적자", note: bankDeficits.map((bank) => bank.issuer).join(" · "), count: bankDeficits.length },
-    { id: "price-floor", title: "주가 하한 조치 (최근 7일)", note: floorActions.slice(0, 3).map((item) => item.name).join(" · "), count: floorActions.length, page: "overview" },
+    { id: "price-floor", title: "주가 하한 조치·거래중지 (최근 7일)", note: floorActions.slice(0, 3).map((item) => item.name).join(" · "), count: floorActions.length, page: "overview" },
   ] as Todo[]).filter((item) => item.count > 0 && labels.has(item.page ?? item.id));
   const open = (market ?? []).filter((item) => item.status === "open" && !item.trading_halted).length;
   const indexOf = new Map(indexes.map((item) => [item.exchangeId, item]));

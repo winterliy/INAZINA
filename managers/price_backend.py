@@ -5,8 +5,8 @@ from pathlib import Path
 from . import _price_math as kernels
 
 BACKEND = 'python'
-# The trial improved kernels but did not improve whole-tick latency.
-requested = os.environ.get('INAZINA_PRICE_BACKEND', 'python').lower()
+# Only load an extension built from the exact kernels shipped with this tree.
+requested = os.environ.get('INAZINA_PRICE_BACKEND', 'auto').lower()
 if requested not in {'auto', 'python', 'cython'}:
     raise ValueError('INAZINA_PRICE_BACKEND는 auto, python, cython 중 하나여야 합니다.')
 if requested != 'python':

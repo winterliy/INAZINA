@@ -1,4 +1,4 @@
-"""Reusable SQLite connections.
+"""Reusable database connections.
 
 Opening a connection to inazina.db parses the whole schema (~1k triggers, ~17 ms),
 so connections are kept and reused. Callers start threads freely (the web server
@@ -6,6 +6,7 @@ uses a thread per request), so this is one shared pool rather than thread-local
 storage. Connections are keyed by kind and by the file's identity: a replaced
 database file (restore, tests) never reuses a connection to the old one.
 """
+import atexit
 import os
 import sqlite3
 import threading
@@ -14,6 +15,16 @@ from contextlib import contextmanager
 MAX_IDLE_PER_KIND = 16
 _idle = {}
 _lock = threading.Lock()
+
+
+@atexit.register
+def close_idle_connections():
+    """Release pooled sessions before the driver is torn down at process exit."""
+    with _lock:
+        connections = [conn for group in _idle.values() for conn in group]
+        _idle.clear()
+    for conn in connections:
+        conn.close()
 
 
 def _identity(path):

@@ -45,6 +45,20 @@ class AdminRevisionTests(unittest.TestCase):
         self.assertEqual(self.db.assets.execute_one("SELECT price FROM market_quote_overrides WHERE asset_code='OP'")[0],150)
         with self.assertRaises(ValueError):self.run_command('상품삭제','ST')
 
+    def test_edit_through_the_floor_halts_immediately_and_never_auto_resumes(self):
+        self.run_command('상품생성', 'NEW stock name=주식 price=1000 supply=1000 exchange_id=TEST capital=1000000')
+        result = self.run_command('상품가격수정', 'NEW modify 1')
+        self.assertIn('→ 100 ', result)
+        self.assertEqual(self.db.companies.get_company('NEW')['share_price'], 100)
+        self.assertEqual(self.db.companies.get_company('NEW')['trading_status'], 'suspended')
+        self.assertEqual(self.db.system.execute_one("SELECT from_price FROM price_floor_events WHERE asset_code='NEW'")[0], 1)
+        with self.assertRaises(ValueError):
+            self.run_command('상품가격수정', 'NEW modify 50')
+        self.run_command('상품가격수정', 'NEW modify 120')
+        self.assertEqual(self.db.companies.get_company('NEW')['trading_status'], 'suspended')
+        with self.assertRaises(ValueError):
+            self.bot.admin_control.entity('admin', 'stock', 'edit', 'NEW', extra={'trading_status': 'active'})
+
     def test_balances_wallet_bank_currency_and_nonadmin(self):
         self.run_command('잔고수정','citizen add 50')
         self.run_command('잔고수정','citizen del 20')

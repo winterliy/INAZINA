@@ -3,6 +3,7 @@ as when every row was its own statement."""
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -11,6 +12,44 @@ from database.db_manager import DBManager
 from managers.market_manager import MarketManager
 
 INSERT = ("INSERT INTO market_price_history(asset_code,price,recorded_epoch) VALUES (?,?,?)")
+
+
+def test_market_writes_once_per_table_and_preserves_exact_quotes(tmp_path, monkeypatch):
+    from database import pg_backend
+    from functions.exact_money import ExactDecimal
+
+    monkeypatch.setattr(DBManager, "database_dir", tmp_path)
+    db = DatabaseManager()
+    try:
+        quotes = [("Z1", 110), ("Z'2", 10**21 + 17), ("한글,3", 500)]
+        with db.atomic() as conn:
+            conn.executemany("INSERT INTO company(company_code,name,exchange_id,capital,total_shares,share_price) "
+                             "VALUES (?,?,?,100000,1000,?)", [(code, code, "EX", price) for code, price in quotes])
+        statements = []
+        connect = pg_backend.connect
+
+        def traced(*args, **kwargs):
+            conn = connect(*args, **kwargs)
+            conn.set_trace_callback(statements.append)
+            return conn
+
+        market = MarketManager(db)
+        with patch.object(pg_backend, "connect", traced):
+            market.update_prices(now=1000, volatility=0)
+        for prefix in ("INSERT INTO market_simulation_state", "INSERT INTO assets.market_exchange_index_components",
+                       "INSERT INTO assets.market_price_history"):
+            assert sum(s.startswith(prefix) for s in statements) == 1, prefix
+        with db.readonly() as conn:
+            assert dict(conn.execute("SELECT asset_code,price FROM market_price_history")) == dict(quotes)
+            assert dict(conn.execute("SELECT asset_code,latent_price FROM market_simulation_state")) == dict(quotes)
+        with db.atomic() as conn:
+            rows = [("Z1", 101, 1001), ("Z'2", ExactDecimal(10**21 + 25), 1001)]
+            MarketManager._write_price_history(conn, rows)
+            assert dict(conn.execute("SELECT asset_code,price FROM market_price_history WHERE recorded_epoch=1001")) == {
+                "Z1": 101, "Z'2": 10**21 + 25,
+            }
+    finally:
+        db.close()
 
 
 class PgExecuteManyTests(unittest.TestCase):
@@ -41,6 +80,13 @@ class PgExecuteManyTests(unittest.TestCase):
             cursor = conn.executemany("UPDATE market_price_history SET price=? WHERE asset_code=? AND recorded_epoch=?",
                                       [(20, "ZZ2", 1), (30, "ZZ2", 2), (99, "ZZ2", 77)])   # the last one matches nothing
             self.assertEqual(cursor.rowcount, 2)
+
+    def test_market_history_batch_skips_identity_lookup_and_preserves_duplicate_order(self):
+        with self.db.atomic() as conn:
+            with patch.object(conn, "_identity", side_effect=AssertionError("unused identity lookup")):
+                MarketManager._write_price_history(conn, [("ZZ1", 10, 100), ("ZZ1", 20, 101)])
+                MarketManager._write_price_history(conn, [("ZZ1", 30, 100), ("ZZ1", 40, 100)])
+            self.assertEqual(self.rows(conn, "ZZ1"), [("ZZ1", 40, 100), ("ZZ1", 20, 101)])
 
     def test_a_generator_and_an_empty_or_single_row_batch_work(self):
         with self.db.atomic() as conn:
@@ -163,7 +209,7 @@ class PgCatalogShortcutTests(PgExecuteManyTests):
     def test_foreign_key_list_answers_from_the_catalog_and_auth_table_is_not_rebuilt(self):
         from database import pg_backend
         from web_api import server
-        with pg_backend.connect() as conn:
+        with closing(pg_backend.connect()) as conn, conn:
             server.ensure_auth_table(conn)
             keys = conn.execute("PRAGMA foreign_key_list(web_auth_credentials)").fetchall()
             self.assertTrue(any(row[2] == "users" and row[3] == "user_id" and row[4] == "user_id" for row in keys))
@@ -183,7 +229,7 @@ class PgCatalogShortcutTests(PgExecuteManyTests):
     def test_currency_precision_memo_follows_writes_and_transaction_edges(self):
         from database import pg_backend
         from functions.money import currency_precision
-        with pg_backend.connect() as conn:
+        with closing(pg_backend.connect()) as conn, conn:
             conn.execute("BEGIN")
             code = "ZQT"
             conn.execute("INSERT INTO currencies(code,name,asset_code,decimal_places) VALUES (?,?,?,?)", (code, "test", "ZQT_ASSET", 2))

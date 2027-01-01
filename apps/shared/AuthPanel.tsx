@@ -1,11 +1,10 @@
 import { Logo } from "./Logo";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
 import { api, ApiError } from "./api";
 import "./typography.css";
 import "./auth.css";
-import { STILL_KEY, forcedMotion, stillLogoOnly } from "./sceneGuard";
-import sceneSvg from "./scene.svg?raw";
+import { AuthScene } from "./AuthScene";
 
 type Mode = "login" | "register" | "find-id" | "reset-password";
 type Country = { countryId: string; currencyName: string; currencyCode: string };
@@ -194,29 +193,4 @@ export function AuthPanel({ idp }: { idp: { uid: string } }) {
       <footer className="auth-foot"><span /><span>© INAZINA</span></footer>
     </section>
   </main>;
-}
-
-/** The sign-in picture: the ink point cloud (loginScene3d.ts, three.js) that gathers into the inazina. wordmark. Everywhere it is
- *  not suitable (see stillLogoOnly) and whenever it runs too slowly, just the logo is shown, without motion (is-still). The plain
- *  SVG (scene.svg, also used by the 4312/4313 gate pages) is that logo. */
-function AuthScene() {
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) return;
-    if (stillLogoOnly()) { element.classList.add("is-still"); return; }
-    let cancelled = false;
-    let dispose: (() => void) | undefined;
-    const settle = () => {
-      dispose?.(); dispose = undefined;
-      element.classList.remove("is-3d"); element.classList.add("is-still");
-      try { localStorage.setItem(STILL_KEY, "still"); } catch { /* not remembered */ }
-    };
-    void import("./loginScene3d").then((scene) => {
-      if (cancelled) return;
-      try { dispose = scene.mountLoginScene(element, forcedMotion() ? undefined : settle); element.classList.add("is-3d"); } catch { element.classList.add("is-still"); }
-    }).catch(() => element.classList.add("is-still"));
-    return () => { cancelled = true; dispose?.(); element.classList.remove("is-3d"); };
-  }, []);
-  return <div className="auth-scene" ref={ref}><div className="auth-scene-svg" dangerouslySetInnerHTML={{ __html: sceneSvg }} /></div>;
 }

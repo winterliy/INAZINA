@@ -161,6 +161,5 @@ def simulate_step(price, previous_variance, previous_innovation, config, *,
         # A zero legacy volatility remains a freeze switch for ordinary
         # price updates. Explicit events are applied by the caller afterwards.
         return PriceStep(ExactDecimal(price), 0.0, 0.0, 0.0, 0.0)
-    from . import _price_math
-    return PriceStep(*_price_math.price_value(ExactDecimal(price), variance, config.market_correlation,
+    return PriceStep(*kernels.price_value(ExactDecimal(price), variance, config.market_correlation,
         market_shock, standardized_shock(rng, config.student_df), directional_bias, jump))

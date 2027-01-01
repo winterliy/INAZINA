@@ -2458,6 +2458,8 @@ class BankManager:
                                   currency):
         """Sell whole units into resting bids, then use a depth-adjusted backstop."""
         from functions.money import from_minor_units, to_minor_units
+        from managers.order_book_manager import OrderBookManager
+        from managers.price_guard import STOCK_HALT_PRICE
 
         places = currency_precision(conn, currency)
         total_quantity = float(row["quantity"] or 0)
@@ -2470,9 +2472,11 @@ class BankManager:
         bids = conn.execute(
             "SELECT * FROM assets.market_orders WHERE order_kind='asset' "
             "AND asset_code=? AND side='buy' AND status IN ('open','partial') "
-            "AND user_id<>? "
+            "AND user_id<>? AND NOT EXISTS (SELECT 1 FROM company.company "
+            "WHERE company_code=? AND trading_status='suspended' "
+            "UNION ALL SELECT 1 FROM assets.market_assets WHERE code=? AND status='suspended') "
             "ORDER BY limit_price DESC,created_epoch,order_id",
-            (row["asset_code"], str(row["user_id"])),
+            (row["asset_code"], str(row["user_id"]), row["asset_code"], row["asset_code"]),
         ).fetchall()
         for bid in bids:
             price_units = int(bid["limit_price_minor_units"] or 0)
@@ -2505,11 +2509,15 @@ class BankManager:
             remaining -= fill
             book_quantity += fill
             last_execution = price
+            if price <= STOCK_HALT_PRICE:
+                halted = OrderBookManager._apply_execution_price(conn, row["asset_code"], price, int(now))
+                last_execution = None
+                if halted:
+                    break
             if remaining <= 1e-9:
                 break
 
         if last_execution is not None:
-            from managers.order_book_manager import OrderBookManager
             OrderBookManager._apply_execution_price(
                 conn, row["asset_code"], last_execution, int(now)
             )

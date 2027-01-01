@@ -7,13 +7,29 @@ floor. The guard keeps a slow moving average of each quote (the anchor, half-lif
   - never lets one step leave the band [anchor x (1 - band), anchor / (1 - band)] (default -50% / +100%).
 Administrator events and edited prices are not limited: the manager restarts the anchor from the quote after them.
 Settings (system settings, all optional): price_guard_enabled, price_guard_halflife_hours, price_guard_band_percent, price_guard_pull.
-A 100 won floor for stocks sits beside it: price_floor_won (0 = off), price_floor_zone_percent, price_floor_pull. A stock below the floor is lifted to it
-(once, and the console is told); near it the quote is gently pushed up so it does not keep hitting the floor.
+price_floor_won controls optional price support. The 100 won trading halt for base-currency shares
+remains in force independently of this setting and of the long-run anchor.
 """
 import math
 from dataclasses import dataclass
 
 SOFT_ZONE = 0.20          # log distance from the anchor inside which nothing pulls
+STOCK_HALT_PRICE = 100
+
+
+def fundamental_bias(price, fair_price, step_seconds):
+    """Close half the log valuation gap in 30 minutes, with a capped signal."""
+    if fair_price is None:
+        return 0.0
+    gap = math.log(float(fair_price) / float(price))
+    share = 1 - 0.5 ** (step_seconds / 1800)
+    return min(0.0005, max(-0.0005, gap * share))
+
+
+def limit_stock_step(price, prior, step_seconds, *, jump=False):
+    """Contain ordinary quote jumps while allowing larger moves over longer steps."""
+    limit = min(0.20, max(0.05 if jump else 0.0, 0.02 * math.sqrt(step_seconds)))
+    return max(1, min(prior * (1 + limit), max(prior * (1 - limit), price)))
 
 
 @dataclass(frozen=True)

@@ -7,6 +7,7 @@ import { mkdir, unlink, writeFile } from "node:fs/promises";
 import { resolve, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRateLimiter, createSharedCache, guestRatePerMinute, publicMarketPath } from "./publicMarket.js";
+import { attachMarketStream } from "./marketStream.js";
 import { LOG_SERVICES, processRunning, readLog, safeSettings, serviceStatus } from "./ops.js";
 import { setupOidc } from "./oidc/setup.js";
 import { createSessions, mayReturnToAdmin, sessionCookie } from "./session.js";
@@ -193,6 +194,7 @@ const feedbackSubmissions = new Map<string, number[]>();
 // Guest market reads (no session): INAZINA_GUEST_RATE_PER_MINUTE requests per minute per address (default 240), identical requests share one answer for 1 s.
 const guestMarketAllowed = createRateLimiter(guestRatePerMinute(process.env.INAZINA_GUEST_RATE_PER_MINUTE), 60_000);
 const guestMarketRead = createSharedCache((path) => internalGet(path), 1000);
+const publicInstruments = createSharedCache((path) => internalGet(path), 250);
 
 async function requestJson(request: IncomingMessage, limit = 32_768): Promise<unknown> {
   if (!request.headers["content-type"]?.includes("application/json")) {
@@ -308,7 +310,7 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   if (guestPath) {
     // Read-only market data for visitors without a session (guest HTS); nothing here depends on who asks.
     if (!guestMarketAllowed(clientIp(request))) { send(response, 429, { error: "rate_limited" }, { "retry-after": "60" }); return; }
-    const result = await guestMarketRead(guestPath);
+    const result = await (guestPath === "/internal/market/instruments" ? publicInstruments : guestMarketRead)(guestPath);
     send(response, result.status, result.body);
     return;
   }
@@ -412,9 +414,9 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
       send(response, 403, { error: "admin_required" });
       return;
     }
-    const result = await internalGet(url.pathname === "/api/admin/instruments"
-      ? "/internal/admin/instruments?includeInactive=1"
-      : "/internal/market/instruments", principal.userId);
+    const result = url.pathname === "/api/admin/instruments"
+      ? await internalGet("/internal/admin/instruments?includeInactive=1", principal.userId)
+      : await publicInstruments("/internal/market/instruments");
     send(response, result.status, result.body);
     return;
   }
@@ -684,6 +686,12 @@ async function handle(request: IncomingMessage, response: ServerResponse): Promi
   // Personal statistics (always computed at today's exchange rates, so no caching).
   if (request.method === "GET" && url.pathname === "/api/me/stats") {
     const result = await internalGet(`/internal/me/stats${url.search}`, principal.userId);
+    send(response, result.status, result.body);
+    return;
+  }
+
+  if (request.method === "POST" && url.pathname === "/api/me/shop") {
+    const result = await internalRequest("POST", "/internal/me/shop", principal.userId, await requestJson(request));
     send(response, result.status, result.body);
     return;
   }
@@ -1174,12 +1182,18 @@ const server = createServer((request, response) => {
   });
 });
 
+const stopStream = attachMarketStream(server, {
+  address: clientIp, allow: guestMarketAllowed,
+  read: () => internalRequest("GET", "/internal/market/quotes", undefined, undefined, 2500),
+});
+
 server.listen(port, host, () => {
   console.log(`INAZINA API listening at http://${host}:${port}`);
 });
 
 function shutdown(): void {
   stopping = true;
+  stopStream();
   server.close();
   for (const child of pythonProcesses.values()) child.kill("SIGTERM");
 }

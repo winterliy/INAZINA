@@ -2,7 +2,6 @@
   "name": "@inazina/work",
   "private": true,
   "version": "0.1.0",
-  "description": "DISCONTINUED (2026-11-29): workspace platform, code kept only. See README.md",
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 4316 --strictPort",
@@ -14,14 +13,25 @@
     "admin": "tsx server/cli.ts"
   },
   "dependencies": {
+    "@tiptap/extension-collaboration": "^3.35.3",
+    "@tiptap/react": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "@tiptap/y-tiptap": "^3.3.3",
+    "dompurify": "3.5.2",
+    "marked": "16.4.2",
     "mysql2": "3.24.6",
     "react": "19.3.0",
-    "react-dom": "19.3.0"
+    "react-dom": "19.3.0",
+    "three": "0.186.0",
+    "web-push": "^4.0.0",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@types/node": "26.6.4",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "@types/three": "0.186.0",
+    "@types/web-push": "^3.6.4",
     "@vitejs/plugin-react": "6.1.2",
     "tsx": "4.23.15",
     "typescript": "7.0.2",

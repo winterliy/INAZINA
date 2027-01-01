@@ -19,6 +19,14 @@ export async function migrate(): Promise<void> {
     const [found]: any = await pool.query("SELECT 1 FROM information_schema.columns WHERE table_schema=DATABASE() AND table_name=? AND column_name=?", [table, column]);
     if (!found.length) await pool.query(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
   };
+  await add("tasks","details","JSON NULL");
+  await add("docs","folder","VARCHAR(200) NULL");
+  await add("docs","parent_doc","BIGINT NULL");
+  await add("approval_steps","seal","VARCHAR(80) NULL");
+  await add("approvals","approval_mode","VARCHAR(20) NULL");
+  await add("mail_messages","file_id","BIGINT NULL");
+  await add("mail_messages", "sender_deleted_at", "DATETIME NULL");
+  await add("mail_recipients", "deleted_at", "DATETIME NULL");
   await add("members", "login_id", "VARCHAR(32) NULL UNIQUE");
   await add("members", "password_hash", "VARCHAR(300) NULL");
   await add("members", "must_change_password", "TINYINT(1) NOT NULL DEFAULT 0");

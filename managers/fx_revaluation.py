@@ -17,6 +17,20 @@ class FxRevaluation(FxPosition):
     @classmethod
     def run(cls, conn, actor, now=None):
         """Revalue every foreign currency for the current period. Returns [(currency, kind, pnl)]; safe to repeat."""
+        if not conn.in_transaction:
+            raise ValueError('caller must start a transaction')
+        conn.execute('SAVEPOINT fx_revaluation_run')
+        try:
+            result = cls._run(conn, actor, now)
+        except Exception:
+            conn.execute('ROLLBACK TO SAVEPOINT fx_revaluation_run')
+            conn.execute('RELEASE SAVEPOINT fx_revaluation_run')
+            raise
+        conn.execute('RELEASE SAVEPOINT fx_revaluation_run')
+        return result
+
+    @classmethod
+    def _run(cls, conn, actor, now=None):
         from managers.currency_manager import CurrencyManager
         now = int(now if now is not None else time.time())
         key = period_key(now)

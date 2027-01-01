@@ -9,6 +9,7 @@ import secrets
 from decimal import Decimal, ROUND_HALF_UP
 from database.db_manager import DBManager
 from managers.admin_control_manager import ENTITIES, KINDS, BOND_FEATURES, SAVING_KINDS
+from managers.price_guard import STOCK_HALT_PRICE
 from managers import bond_variants
 from managers.currency_exchange_manager import SCALE, MAX_UNITS, display_units
 from managers.rate_manager import RateManager
@@ -587,7 +588,7 @@ class AdminCommandsManager:
                     if 'market_condition' not in row:
                         raise ValueError('이 상품에는 개별 시장 분위기 설정이 없습니다.')
                     return self.control.entity(actor,category,'edit',args[0],extra={'market_condition':args[1]},conn=conn)
-                price_key=ENTITIES[category][2]
+                table, key, price_key, _ = ENTITIES[category]
                 if category=='option':
                     underlying,_=self.bot.user_mgr._asset_row(conn,row['underlying_code'])
                     current=self.bot.option_mgr.theoretical_price(underlying['price'],row['strike_price'],max(0,row['expiration_epoch']-time.time())/(365*86400),row['implied_volatility'],row['option_type'],RateManager.for_exchange(conn,'base_rate',underlying.get('exchange_id'))/100)
@@ -607,6 +608,8 @@ class AdminCommandsManager:
                     conn.execute("INSERT INTO market_quote_overrides VALUES (?, ?, ?, 'admin') ON CONFLICT(asset_code) DO UPDATE SET price=excluded.price,updated_epoch=excluded.updated_epoch,source=excluded.source",(args[0],value,int(time.time())))
                 if category!='option':
                     self.control.entity(actor,category,'edit',args[0],price=str(value),conn=conn)
+                    if category in {"stock", "asset"} and value <= STOCK_HALT_PRICE:
+                        value = conn.execute(f'SELECT "{price_key}" FROM "{table}" WHERE "{key}"=?', (args[0],)).fetchone()[0]
                 if category not in {'option','bond'}:
                     conn.execute('DELETE FROM market_quote_overrides WHERE asset_code=?',(args[0],))
                 conn.execute('DELETE FROM market_simulation_state WHERE asset_code=?',(args[0],))

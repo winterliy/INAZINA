@@ -4,6 +4,7 @@ import math
 import random
 import sqlite3
 from database.db_manager import _connect_unmanaged
+from database.pool import pooled
 import time
 import threading
 from decimal import Decimal, ROUND_HALF_UP
@@ -13,8 +14,13 @@ from datetime import datetime, timezone
 from database import DatabaseManager
 from managers.movement_history_manager import MovementHistoryManager
 from managers.market_session_manager import MarketSessionManager
+from managers.stock_halt import halt_stock
+from managers.stock_movement import stock_activity
 from managers.auto_target_engine import AutoTargetConfig, TargetCycle, cycle_bounds, sample_target, target_pull
-from managers.price_guard import PriceGuardConfig, clamp_price, floor_bias, guard_bias, next_anchor
+from managers.price_guard import (
+    STOCK_HALT_PRICE, PriceGuardConfig, clamp_price, floor_bias,
+    fundamental_bias, guard_bias, limit_stock_step, next_anchor,
+)
 from managers.stochastic_price_engine import (
     GarchConfig, MAX_PRICE, TRADING_MINUTES_PER_YEAR,
     next_variance, simulate_step, standardized_shock,
@@ -22,10 +28,18 @@ from managers.stochastic_price_engine import (
 
 
 EXCHANGE_INDEX_PREFIX = "__exchange_index__:"
-PROFILE_COLUMNS = (
-    "liquidity", "trend_sensitivity", "sector_sensitivity",
-    "jump_intensity", "mean_reversion",
-)
+PROFILE_DEFAULTS = dict(liquidity=1.0, trend_sensitivity=1.0, sector_sensitivity=0.0,
+                        jump_intensity=0.0, mean_reversion=1.0)
+
+
+def _write_tick_rows(conn, sql, rows):
+    """Bind one PostgreSQL array per column. The SQL casts each array to its destination type."""
+    if not rows:
+        return 0
+    # A column can mix ExactDecimal, int and float. Bind uniform text arrays
+    # without rounding large money values or turning SQL NULL into a string.
+    columns = tuple([None if v is None else str(v) for v in column] for column in zip(*rows, strict=True))
+    return conn.execute(sql, columns, return_lastrowid=False).rowcount
 
 
 class _MarketHalted(Exception):
@@ -33,12 +47,16 @@ class _MarketHalted(Exception):
 
 
 def recent_floor_actions(conn, limit=20, since=0):
-    """Stocks lifted to the price floor since an epoch, newest first (what the console's notice lists). `conn` is anything with .execute."""
-    result = conn.execute("SELECT asset_code, name, from_price, to_price, created_epoch FROM price_floor_events "
-                          "WHERE created_epoch > ? ORDER BY event_id DESC LIMIT ?", (int(since), int(limit)))
+    """Show recent floor actions alongside the current trading status."""
+    result = conn.execute("SELECT e.event_id,e.asset_code,e.name,e.from_price,e.to_price,e.created_epoch,"
+                          "CASE WHEN c.status='active' THEN c.trading_status ELSE COALESCE(c.status,a.status) END AS trading_status "
+                          "FROM price_floor_events e LEFT JOIN company c ON c.company_code=e.asset_code "
+                          "LEFT JOIN market_assets a ON a.code=e.asset_code "
+                          "WHERE e.created_epoch > ? ORDER BY e.event_id DESC LIMIT ?", (int(since), int(limit)))
     rows = result.fetchall() if hasattr(result, "fetchall") else list(result)      # a connection gives a cursor, a database manager a list
     return [{"code": row["asset_code"], "name": row["name"] or row["asset_code"], "from": float(row["from_price"]),
-             "to": float(row["to_price"]), "epoch": int(row["created_epoch"])} for row in rows]
+             "to": float(row["to_price"]), "epoch": int(row["created_epoch"]), "id": row["event_id"],
+             "tradingStatus": row["trading_status"]} for row in rows]
 
 
 class MarketManager:
@@ -59,6 +77,10 @@ class MarketManager:
         self._runtime_key = str(db.assets.db_path)
         self.movement_history = MovementHistoryManager(db)
         self._tick = threading.local()
+        self._stock_values = {}
+
+    def replace_stock_values(self, values):
+        self._stock_values = values
 
     @staticmethod
     def _validated_epoch(now, error_code="invalid_market_price_epoch"):
@@ -108,11 +130,18 @@ class MarketManager:
     def is_stock_type(asset_type):
         return str(asset_type or "").strip().casefold() in {"stock", "주식"}
 
-    def _session_blocked(self, conn, now, exchange_id, memo):
+    def _session_blocked(self, conn, now, exchange_id, memo, *, progress=None):
         """The trading-stop message of an exchange (None when it is open), asked once per exchange for a whole loop instead of once
         per row. A loop that prices its rows does not change the exchange state, so the answer is the same for every row."""
         if exchange_id not in memo:
-            memo[exchange_id] = MarketSessionManager(self.db).trading_error(conn=conn, now=now, exchange_id=exchange_id)
+            if progress is not None and exchange_id:
+                from functions import trading_hours
+
+                state = MarketSessionManager.process_conn(conn, now, exchange_id)
+                memo[exchange_id] = MarketSessionManager.error_for_state(state, exchange_id)
+                progress[exchange_id] = trading_hours.session_progress(trading_hours.from_row(state), now)
+            else:
+                memo[exchange_id] = MarketSessionManager(self.db).trading_error(conn=conn, now=now, exchange_id=exchange_id)
         return memo[exchange_id]
 
     @staticmethod
@@ -137,28 +166,20 @@ class MarketManager:
     @contextmanager
     def _short_market_transaction(self, alias, *, now=None):
         """Use an isolated connection and a short lock timeout for background ticks."""
-        aliases = (alias,) if isinstance(alias, str) else tuple(alias)
         active = getattr(self._tick, 'conn', None)
         if active is not None:
             yield active
             return
-        conn = _connect_unmanaged(self.db.assets.db_path, timeout=0.05)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA busy_timeout = 50")
-        try:
-            conn.execute("BEGIN IMMEDIATE")
-            # Expired sidecar/circuit deadlines are processed for every
-            # exchange.  Individual assets are filtered below, so pausing EX1
-            # does not freeze EX2's price engine.
-            MarketSessionManager.process_all_conn(conn, now)
-            yield conn
-            conn.commit()
-        except Exception:
-            if conn.in_transaction:
-                conn.rollback()
-            raise
-        finally:
-            conn.close()
+        # Reuse only the session. Each tick still takes its own short writer
+        # lock and the pool discards the connection after any failure.
+        path = self.db.assets.db_path
+        with pooled("market.tick", path, lambda: _connect_unmanaged(path, timeout=0.05), readonly=False) as conn:
+            conn.row_factory = sqlite3.Row
+            conn.execute("PRAGMA busy_timeout = 50")
+            with conn:
+                conn.execute("BEGIN IMMEDIATE")
+                MarketSessionManager.process_all_conn(conn, now)
+                yield conn
 
     @staticmethod
     def _to_market_asset(row, source):
@@ -348,8 +369,8 @@ class MarketManager:
     @staticmethod
     def _finite_profile_value(row, key, default, low=0.0, high=10.0):
         try:
-            value = row[key] if key in row.keys() else None
-        except (AttributeError, KeyError, IndexError):
+            value = row[key]
+        except (TypeError, KeyError, IndexError):
             value = None
         if value is None:
             return default
@@ -360,19 +381,8 @@ class MarketManager:
         return number if math.isfinite(number) and low <= number <= high else default
 
     @classmethod
-    def _price_profile(cls, row, source):
-        asset_type = str((row["product_type"] if "product_type" in row.keys() else row["type"] if "type" in row.keys() else "stock") or "stock")
-        type_key = asset_type.strip().casefold()
-        defaults = {
-            "stock": dict(liquidity=1.0, trend_sensitivity=1.0, sector_sensitivity=0.0, jump_intensity=0.0, mean_reversion=1.0),
-            "주식": dict(liquidity=1.0, trend_sensitivity=1.0, sector_sensitivity=0.0, jump_intensity=0.0, mean_reversion=1.0),
-            "commodity_spot": dict(liquidity=1.0, trend_sensitivity=1.0, sector_sensitivity=0.0, jump_intensity=0.0, mean_reversion=1.0),
-            "depositary_receipt": dict(liquidity=1.0, trend_sensitivity=1.0, sector_sensitivity=0.0, jump_intensity=0.0, mean_reversion=1.0),
-            "forex": dict(liquidity=1.0, trend_sensitivity=1.0, sector_sensitivity=0.0, jump_intensity=0.0, mean_reversion=1.0),
-            "etf": dict(liquidity=1.0, trend_sensitivity=1.0, sector_sensitivity=0.0, jump_intensity=0.0, mean_reversion=1.0),
-        }
-        base = defaults.get(type_key, defaults["stock"]).copy()
-        profile = {key: cls._finite_profile_value(row, key, base[key]) for key in PROFILE_COLUMNS}
+    def _price_profile(cls, row):
+        profile = {key: cls._finite_profile_value(row, key, value) for key, value in PROFILE_DEFAULTS.items()}
         profile["liquidity"] = max(0.05, profile["liquidity"])
         return profile
 
@@ -554,7 +564,7 @@ class MarketManager:
         conn.execute(
             "INSERT INTO system.market_factor_state(key,last_epoch,current_factor) VALUES ('market',?,?) "
             "ON CONFLICT(key) DO UPDATE SET last_epoch=excluded.last_epoch,current_factor=excluded.current_factor",
-            (epoch, shock),
+            (epoch, shock), return_lastrowid=False,
         )
         return shock
 
@@ -597,8 +607,9 @@ class MarketManager:
         """Forget the anchor (a fixed or matured quote, an edited price): the next free step starts a new one from the quote."""
         batch = getattr(self._tick, 'batch', None)
         if batch is not None:
-            batch['anchors'].pop(code, None)
             batch['anchor_updates'].pop(code, None)
+            if batch['anchors'].pop(code, None) is None:
+                return
         conn.execute("DELETE FROM system.market_price_anchor WHERE asset_code = ?", (code,))
 
     def _save_anchor(self, conn, code, value, epoch):
@@ -653,15 +664,20 @@ class MarketManager:
         conn.execute('DELETE FROM system.market_auto_target_history WHERE history_id <= '
                      '(SELECT MAX(history_id) FROM system.market_auto_target_history) - ?', (self.AUTO_TARGET_HISTORY_LIMIT,))
 
-    def _stochastic_price(self, conn, code, price, now, settings, volatility, condition, legacy_events, profile=None, sector_key=None, stock=False):
+    def _stochastic_price(self, conn, code, price, now, settings, volatility, condition, legacy_events,
+                          profile=None, sector_key=None, stock=False, configs=None):
         profile = profile or {}
         liquidity = max(0.05, float(profile.get("liquidity", 1.0)))
         trend_sensitivity = max(0.0, float(profile.get("trend_sensitivity", 1.0)))
         sector_sensitivity = max(0.0, float(profile.get("sector_sensitivity", 0.0)))
         jump_intensity = max(0.0, float(profile.get("jump_intensity", 0.0)))
         mean_reversion = max(0.0, float(profile.get("mean_reversion", 1.0)))
-        config = GarchConfig.from_settings(settings, volatility=volatility)
-        config = replace(config, annual_volatility=config.annual_volatility / math.sqrt(liquidity))
+        if configs is None:
+            configs = (GarchConfig.from_settings(settings, volatility=volatility),
+                       AutoTargetConfig.from_settings(settings), PriceGuardConfig.from_settings(settings))
+        config, auto_config, guard = configs
+        if liquidity != 1.0 or volatility != config.volatility:
+            config = replace(config, volatility=volatility, annual_volatility=config.annual_volatility / math.sqrt(liquidity))
         epoch = now // config.step_seconds * config.step_seconds
         batch = getattr(self._tick, 'batch', None)
         state = batch['states'].get(code) if batch is not None else conn.execute("SELECT * FROM system.market_simulation_state WHERE asset_code = ?", (code,)).fetchone()
@@ -670,7 +686,6 @@ class MarketManager:
         latent = ExactDecimal(price) if state is None or edited else ExactDecimal(state["latent_price"])
         variance = None if state is None or edited or not state["variance"] else float(state["variance"])
         innovation = 0.0 if state is None or edited else float(state["innovation"])
-        auto_config = AutoTargetConfig.from_settings(settings)
         if edited or not auto_config.enabled or (state is not None and state["event_id"] is not None):
             self._delete_auto_target(conn, code)
         event_context = {}
@@ -695,7 +710,6 @@ class MarketManager:
 
         event_price = self._event_target_price(conn, code, price, now, legacy_events,
                                               sample_noise=event_noise, context=event_context, batch=batch)
-        guard = PriceGuardConfig.from_settings(settings)
         if event_price is not None:
             self._delete_auto_target(conn, code)
             self._save_anchor(conn, code, event_price, epoch)       # after an event the guard starts again from the quote
@@ -721,19 +735,37 @@ class MarketManager:
                 self._save_simulation_state(conn, code, config.step_variance, 0.0, ExactDecimal(price),
                                             int(state["last_epoch"]), price)
             return price
+        base_stock = stock and profile.get("base_quote", True)
         if not config.step_variance:
             # Pausing movement also pauses the variance recurrence, retaining
             # recent volatility for when the operator resumes it.
+            if base_stock:
+                price = max(STOCK_HALT_PRICE, price)
             self._save_simulation_state(conn, code, variance or 0.0, innovation, ExactDecimal(price), epoch, price)
             return price
+        activity = None
+        if stock and str(settings.get("stock_movement_enabled", "1")) != "0":
+            activity = stock_activity(code, epoch, profile.get("session_progress"))
+            if not activity.update and state is not None and not edited and state["event_id"] is None:
+                if auto_config.enabled:
+                    self._auto_target(conn, code, latent, epoch, auto_config)
+                # Consume the time bucket even when the quote stands still.
+                self._save_simulation_state(conn, code, variance or 0.0, innovation, latent, epoch, price)
+                return price
+            config = replace(config, annual_volatility=config.annual_volatility * activity.volatility)
         bias = {"bull": 1, "bear": -1, "flat": 0}[condition] * trend_sensitivity * math.log1p(.10) \
                * config.trading_minutes_per_step / TRADING_MINUTES_PER_YEAR
         anchor = None if state is None or edited or state["event_id"] is not None else self._anchor(conn, code)
         if anchor is None:
             anchor = float(price)
         bias += guard_bias(latent, anchor, guard)             # far from its long-run anchor: a gentle pull back
+        fair_price = None
+        if base_stock:
+            bias += floor_bias(latent, guard)
         if stock:
-            bias += floor_bias(latent, guard)                  # near the stock price floor: a gentle push up
+            values = batch['stock_values'] if batch is not None else self._stock_values
+            fair_price = values.get(code)
+            bias += fundamental_bias(latent, fair_price, config.step_seconds)
         if str(sector_key or "").casefold() == "depositary_receipt":
             reference = self._dr_reference_value(conn, code)
             if reference is not None and latent > 0:
@@ -752,16 +784,28 @@ class MarketManager:
         cycle = None
         if auto_config.enabled:
             cycle = self._auto_target(conn, code, latent, epoch, auto_config)
-            bias += target_pull(latent, cycle, auto_config) * mean_reversion
+            # A nearby random target is a short-term influence when the
+            # company also has a valuation based on its books.
+            elapsed = min(1.0, config.step_seconds / 30) if fair_price is not None else 1.0
+            if activity is not None:
+                elapsed = min(elapsed, config.step_seconds / 10)
+            bias += target_pull(latent, cycle, auto_config, elapsed_steps=elapsed) * mean_reversion
             # Scale the GARCH target variance, not its sampled innovation.
             # This preserves alpha+beta stability and excludes target drift
             # from the stochastic innovation used by the next recurrence.
-            config = replace(config, annual_volatility=config.annual_volatility * auto_config.noise_multiplier)
+            # During activity cycles the multiplier scales variance, so a busy
+            # period does not repeatedly pin ordinary returns at the step limit.
+            noise = auto_config.noise_multiplier
+            if activity is not None:
+                noise = math.sqrt(noise)
+            config = replace(config, annual_volatility=config.annual_volatility * noise)
         jump = 0.0
         jump_probability = min(0.15, jump_intensity * config.trading_minutes_per_step / 390)
         if jump_probability and random.random() < jump_probability:
             direction = 1 if random.random() >= 0.5 else -1
             jump = direction * math.log1p(min(0.18, max(0.01, abs(standardized_shock(random, config.student_df)) * math.sqrt(config.step_variance) * 18)))
+        if activity is not None:
+            jump += activity.jump
         step = simulate_step(latent, variance, innovation, config,
             market_shock=self._market_factor(conn, epoch, config), rng=random, directional_bias=bias, jump=jump)
         next_price, next_innovation = step.price, step.innovation
@@ -771,12 +815,17 @@ class MarketManager:
             # Changing a band in SQL must still respect the existing 20%
             # single-step limit while the quote returns to its new band.
             next_price = min(MAX_PRICE, max(1.0, min(latent * 1.2, max(latent * .8, bounded))))
-            next_innovation = math.log(next_price / latent) - bias + step.variance / 2
-        if stock and guard.enabled and guard.floor > 0 and next_price < guard.floor <= float(latent):
+        if stock:
+            next_price = limit_stock_step(next_price, latent, config.step_seconds,
+                                          jump=activity is not None and bool(jump))
+        if base_stock and guard.enabled and guard.floor > 0 and next_price < guard.floor <= float(latent):
             next_price = ExactDecimal(guard.floor)             # a quote above the floor never steps under it
         guarded = clamp_price(float(next_price), anchor, guard, prior=float(latent))
         if guarded != float(next_price):                    # one step may not go further out of the band than where the quote was
             next_price = ExactDecimal(guarded)
+        if base_stock:
+            next_price = max(STOCK_HALT_PRICE, next_price)
+        if cycle is not None or next_price != step.price:
             next_innovation = math.log(next_price / latent) - bias + step.variance / 2
         new_price = min(MAX_PRICE, max(1, self.normalize_market_price(next_price)))
         self._save_anchor(conn, code, next_anchor(anchor, float(new_price), config.step_seconds, guard), epoch)
@@ -824,8 +873,7 @@ class MarketManager:
         """Use identical eligibility rules for the modal and event registration."""
         return [asset for asset in self.get_market_assets(active_only=True) if self.event_asset_eligible(asset)]
 
-    @staticmethod
-    def _load_tick(conn, now):
+    def _load_tick(self, conn, now):
         events, running = {}, {}
         for row in conn.execute("SELECT t.*, e.stacking, COALESCE(e.volatility_percent, CASE WHEN e.target_mode='percent' "
                 "THEN e.target_value ELSE e.severity END) volatility_percent FROM market_event_targets t "
@@ -840,7 +888,8 @@ class MarketManager:
         return dict(states={r['asset_code']: r for r in conn.execute('SELECT * FROM market_simulation_state')},
             targets={r['asset_code']: r for r in conn.execute('SELECT * FROM market_auto_targets')},
             factor=conn.execute("SELECT * FROM market_factor_state WHERE key='market'").fetchone(),
-            events=events, running=running, anchors={r['asset_code']: float(r['anchor_price']) for r in conn.execute('SELECT asset_code, anchor_price FROM market_price_anchor')},
+            events=events, running=running, stock_values=self._stock_values,
+            anchors={r['asset_code']: float(r['anchor_price']) for r in conn.execute('SELECT asset_code, anchor_price FROM market_price_anchor')},
             anchor_updates={}, state_updates={}, target_updates={}, target_deletes=set(), sector_shocks={})
 
     def _delete_auto_target(self, conn, code):
@@ -862,11 +911,17 @@ class MarketManager:
             'target_price=excluded.target_price,start_epoch=excluded.start_epoch,end_epoch=excluded.end_epoch',
             batch['target_updates'].values())
         self._record_auto_targets(conn, batch['target_updates'].values())
-        conn.executemany('INSERT INTO market_price_anchor (asset_code,anchor_price,updated_epoch) VALUES (?,?,?) '
+        _write_tick_rows(conn,
+            'INSERT INTO market_price_anchor (asset_code,anchor_price,updated_epoch) '
+            'SELECT * FROM UNNEST(CAST(? AS TEXT ARRAY), CAST(? AS DECIMAL ARRAY), CAST(? AS BIGINT ARRAY)) '
             'ON CONFLICT(asset_code) DO UPDATE SET anchor_price=excluded.anchor_price,updated_epoch=excluded.updated_epoch',
             batch['anchor_updates'].values())
-        conn.executemany('INSERT INTO market_simulation_state '
-            '(asset_code,variance,innovation,latent_price,last_epoch,last_display_price,event_id) VALUES (?,?,?,?,?,?,?) '
+        _write_tick_rows(conn,
+            'INSERT INTO market_simulation_state '
+            '(asset_code,variance,innovation,latent_price,last_epoch,last_display_price,event_id) '
+            'SELECT * FROM UNNEST(CAST(? AS TEXT ARRAY), CAST(? AS DOUBLE PRECISION ARRAY), '
+            'CAST(? AS DOUBLE PRECISION ARRAY), CAST(? AS DECIMAL ARRAY), CAST(? AS BIGINT ARRAY), '
+            'CAST(? AS DECIMAL ARRAY), CAST(? AS BIGINT ARRAY)) '
             'ON CONFLICT(asset_code) DO UPDATE SET variance=excluded.variance,innovation=excluded.innovation, '
             'latent_price=excluded.latent_price,last_epoch=excluded.last_epoch, '
             'last_display_price=excluded.last_display_price,event_id=excluded.event_id', batch['state_updates'].values())
@@ -924,7 +979,8 @@ class MarketManager:
         if not math.isfinite(market_trend) or market_trend < 0:
             raise ValueError("market_trend는 0 이상의 유한한 숫자여야 합니다.")
         global_config = GarchConfig.from_settings(settings, volatility=volatility)
-        AutoTargetConfig.from_settings(settings)
+        # These immutable settings are shared only within this transaction.
+        configs = (global_config, AutoTargetConfig.from_settings(settings), PriceGuardConfig.from_settings(settings))
         now = self._validated_epoch(now, "invalid_market_price_update_epoch")
         legacy_events = conn.execute(
             "SELECT event_id,asset_code,event_type,severity,starts_epoch,ends_epoch "
@@ -943,7 +999,6 @@ class MarketManager:
             has_maturity, has_condition, has_volatility, has_derivative,
         ) in specs:
             schema_history = []
-            schema_changed = 0
             price_updates = []
             optional_columns = []
             if has_maturity:
@@ -952,25 +1007,32 @@ class MarketManager:
                 optional_columns.append("market_condition")
             if has_volatility:
                 optional_columns.append("market_volatility")
-                optional_columns.extend(PROFILE_COLUMNS)
+                optional_columns.extend(PROFILE_DEFAULTS)
             if has_derivative:
                 optional_columns.extend(("underlying_exchange_id", "leverage_multiplier", "product_type"))
             if schema == "company":
-                optional_columns.extend(("industry", "total_shares", "capital"))
+                optional_columns.append("industry")
+            if schema == "assets":
+                optional_columns.append("LOWER(TRIM(type)) IN ('stock','주식') AS stock")
+            if schema in {"company", "assets"}:
+                optional_columns.append("(quote_currency IS NULL OR quote_currency=(SELECT base_currency_code())) AS base_quote")
             extra = f", {', '.join(optional_columns)}" if optional_columns else ""
             try:
                 with self._short_market_transaction((schema, "system")) as conn:
-                    trade_filter = " AND trading_status='active'" if schema == "company" else ""
+                    trade_filter = " AND trading_status='active' AND legal_form='stock_company'" if schema == "company" else ""
+                    # A set-based UPDATE can change heap order. Keep the same
+                    # random draw assigned to the same code for a seeded run.
                     rows = conn.execute(
                         f"SELECT {code_column} AS code, {price_column} AS price, exchange_id, is_fixed{extra} "
-                        f"FROM {schema}.{table} WHERE status = 'active'{trade_filter}"
+                        f"FROM {schema}.{table} WHERE status = 'active'{trade_filter} ORDER BY {code_column}"
                     ).fetchall()
                     session_memo = {}
+                    progress = {} if schema in {"company", "assets"} else None
                     for row in rows:
                         if has_derivative and row['product_type']=='els':
                             continue
                         code = str(row["code"])
-                        if self._session_blocked(conn, now, row["exchange_id"], session_memo):
+                        if self._session_blocked(conn, now, row["exchange_id"], session_memo, progress=progress):
                             continue
                         try:
                             raw_price = ExactDecimal(row["price"])
@@ -978,6 +1040,9 @@ class MarketManager:
                             continue
                         if not math.isfinite(raw_price) or not 0 < raw_price <= MAX_PRICE:
                             continue
+                        stock = schema == "company" or (schema == "assets" and row["stock"])
+                        if stock and row["base_quote"] and raw_price <= STOCK_HALT_PRICE:
+                            continue  # The floor sweep records and suspends this quote.
 
                         price = self.normalize_market_price(raw_price)
 
@@ -1011,29 +1076,32 @@ class MarketManager:
                                 or row["product_type"] in {"stock_future", "corporate_bond", "mutual_fund", "index_fund"})
                         )
                         if not int(row["is_fixed"] or 0) and not matured and not is_derivative:
-                            profile = self._price_profile(row, "company" if schema == "company" else "investment" if schema == "product" else "market_assets")
+                            profile = self._price_profile(row)
+                            if stock:
+                                profile["session_progress"] = progress.get(row["exchange_id"])
+                                profile["base_quote"] = row["base_quote"]
                             sector_key = row["industry"] if schema == "company" else row["product_type"] if has_derivative else row["type"] if "type" in row.keys() else None
                             new_price = self._stochastic_price(conn, code, price, now, settings,
                                 min(self.MAX_VOLATILITY, asset_volatility * market_trend), asset_condition, legacy_events,
-                                profile=profile, sector_key=sector_key, stock=schema == "company")
+                                profile=profile, sector_key=sector_key, stock=stock, configs=configs)
                         else:
                             self._delete_auto_target(conn, code)
                         if int(row["is_fixed"] or 0) or matured:
                             # A price edited while fixed must become the new
                             # anchor when automatic movement is enabled again.
                             self._drop_anchor(conn, code)
-                            conn.execute("UPDATE system.market_simulation_state SET latent_price = ?, "
-                                "last_display_price = ?, last_epoch = ?, variance = 0, innovation = 0, event_id = NULL "
-                                "WHERE asset_code = ?", (price, price, now // global_config.step_seconds
-                                                        * global_config.step_seconds, code))
+                            if code in self._tick.batch['states']:
+                                epoch = now // global_config.step_seconds * global_config.step_seconds
+                                self._save_simulation_state(conn, code, 0.0, 0.0, price, epoch, price)
                         if new_price != raw_price:
                             price_updates.append((new_price, code))
                         schema_history.append((code, new_price, now))
-                    if price_updates:
-                        cursor = conn.executemany(
-                            f"UPDATE {schema}.{table} SET {price_column} = ? WHERE {code_column} = ?",
-                            price_updates)
-                        schema_changed = cursor.rowcount
+                    # The source SELECT yields each primary key once. Updating
+                    # the set together still runs the money triggers per row.
+                    schema_changed = _write_tick_rows(conn,
+                        f"UPDATE {schema}.{table} AS dst SET {price_column} = src.price "
+                        "FROM UNNEST(CAST(? AS DECIMAL ARRAY), CAST(? AS TEXT ARRAY)) AS src(price,code) "
+                        f"WHERE dst.{code_column}=src.code", price_updates)
                 changed += schema_changed
                 history.extend(schema_history)
             except sqlite3.OperationalError as exc:
@@ -1046,12 +1114,7 @@ class MarketManager:
         if history:
             try:
                 with self._short_market_transaction("assets") as conn:
-                    conn.executemany(
-                        "INSERT INTO assets.market_price_history (asset_code, price, recorded_epoch) "
-                        "VALUES (?, ?, ?) ON CONFLICT(asset_code, recorded_epoch) "
-                        "DO UPDATE SET price = excluded.price",
-                        history,
-                    )
+                    self._write_price_history(conn, history)
             except sqlite3.OperationalError as exc:
                 if getattr(self._tick, "conn", None) is not None:
                     raise
@@ -1065,33 +1128,64 @@ class MarketManager:
         self._record_special_quotes(now)
         return changed
 
-    def _enforce_price_floor(self, now, settings):
-        """Lift every active stock below the price floor (100 won) to it and record the action for the console. A fixed stock is lifted too
-        (once; it stays fixed). A stock under an administrator event (running, or completed in this very tick) keeps the event's price: the
-        floor applies again from the next tick. The same stock is not reported again within an hour, however often it is pushed below."""
-        guard = PriceGuardConfig.from_settings(settings)
-        if not guard.enabled or guard.floor <= 0:
+    @staticmethod
+    def _write_price_history(conn, history):
+        insert = "INSERT INTO assets.market_price_history (asset_code, price, recorded_epoch) "
+        upsert = " ON CONFLICT(asset_code, recorded_epoch) DO UPDATE SET price = excluded.price"
+        keys = {(code, epoch) for code, _, epoch in history}
+        if len(keys) != len(history):
+            # PostgreSQL cannot update the same conflict key twice in one INSERT.
+            conn.executemany(insert + "VALUES (?, ?, ?)" + upsert, history)
             return
-        floor = guard.floor
-        lifted = []
-        with self._short_market_transaction(("company", "system")) as conn:
-            rows = conn.execute("SELECT company_code, name, share_price FROM company.company WHERE status='active' AND share_price < ? "
-                                "AND company_code NOT IN (SELECT asset_code FROM system.market_event_targets WHERE start_epoch <= ? "
-                                "AND (state = 'active' OR (state = 'completed' AND completed_epoch = ?)))",
-                                (floor, now, now)).fetchall()
+        _write_tick_rows(conn, insert + "SELECT * FROM UNNEST(CAST(? AS TEXT ARRAY), "
+                         "CAST(? AS DECIMAL ARRAY), CAST(? AS BIGINT ARRAY))" + upsert, history)
+
+    def _enforce_price_floor(self, now, settings):
+        """Apply the mandatory halt separately from optional, higher price support."""
+        guard = PriceGuardConfig.from_settings(settings)
+        support = self.normalize_market_price(guard.floor) if guard.enabled else 0
+        with self._short_market_transaction(("company", "system", "assets")) as conn:
+            rows = conn.execute(
+                "SELECT company_code,name,share_price,0 AS standalone FROM company.company "
+                "WHERE status='active' AND trading_status='active' AND legal_form='stock_company' AND share_price<=? "
+                "AND (quote_currency IS NULL OR quote_currency=(SELECT base_currency_code())) "
+                "UNION ALL SELECT code,name,price,1 FROM assets.market_assets "
+                "WHERE status='active' AND price<=? AND LOWER(TRIM(type)) IN ('stock','주식') "
+                "AND (quote_currency IS NULL OR quote_currency=(SELECT base_currency_code())) "
+                "ORDER BY company_code", (max(STOCK_HALT_PRICE, support),) * 2
+            ).fetchall()
+            lifted = []
             for row in rows:
-                code = row["company_code"]
-                conn.execute("UPDATE company.company SET share_price = ? WHERE company_code = ?", (floor, code))
+                code, price = row["company_code"], row["share_price"]
+                if price <= STOCK_HALT_PRICE:
+                    if halt_stock(conn, code, price, now, standalone=row["standalone"]):
+                        # Never flush pre-halt quotes or targets back into this transaction.
+                        batch = getattr(self._tick, "batch", None)
+                        if batch is not None:
+                            for key in ("target_updates", "anchor_updates", "state_updates"):
+                                batch[key].pop(code, None)
+                    continue
+                if price >= support or conn.execute(
+                    "SELECT 1 FROM market_event_targets WHERE asset_code=? AND start_epoch<=? "
+                    "AND (state='active' OR (state='completed' AND completed_epoch=?))", (code, now, now)
+                ).fetchone():
+                    continue
+                if row["standalone"]:
+                    conn.execute("UPDATE assets.market_assets SET price=? WHERE code=?", (support, code))
+                else:
+                    conn.execute("UPDATE company.company SET share_price=? WHERE company_code=?", (support, code))
                 self._drop_anchor(conn, code)
                 self._delete_auto_target(conn, code)
-                if not conn.execute("SELECT 1 FROM system.price_floor_events WHERE asset_code = ? AND created_epoch > ?", (code, now - 3600)).fetchone():
-                    conn.execute("INSERT INTO system.price_floor_events (asset_code, name, from_price, to_price, created_epoch) VALUES (?, ?, ?, ?, ?)",
-                                 (code, row["name"], float(row["share_price"] or 0), floor, now))
-                lifted.append((code, floor, now))
-        if lifted:
-            with self._short_market_transaction("assets") as conn:
-                conn.executemany("INSERT INTO assets.market_price_history (asset_code, price, recorded_epoch) VALUES (?, ?, ?) "
-                                 "ON CONFLICT(asset_code, recorded_epoch) DO UPDATE SET price = excluded.price", lifted)
+                self._save_simulation_state(conn, code, 0.0, 0.0, ExactDecimal(support), now, support)
+                if not conn.execute("SELECT 1 FROM price_floor_events WHERE asset_code=? AND created_epoch>?",
+                                    (code, now - 3600)).fetchone():
+                    conn.execute(
+                        "INSERT INTO price_floor_events(asset_code,name,from_price,to_price,created_epoch) VALUES (?,?,?,?,?)",
+                        (code, row["name"], price, support, now),
+                    )
+                lifted.append((code, support, now))
+            if lifted:
+                self._write_price_history(conn, lifted)
 
     def recent_floor_actions(self, conn=None, limit=20, since=0):
         return recent_floor_actions(conn if conn is not None else self.db.system, limit, since)
@@ -1451,32 +1545,26 @@ class MarketManager:
                     continue
                 constituents.setdefault(exchange_id, {})[code] = (price, shares)
             with self._short_market_transaction("assets") as conn:
-                tracked_exchanges = conn.execute(
-                    "SELECT exchange_id FROM assets.market_exchanges"
-                ).fetchall()
-                for tracked in tracked_exchanges:
-                    if str(tracked["exchange_id"]) not in constituents:
-                        conn.execute(
-                            "DELETE FROM assets.market_exchange_index_components "
-                            "WHERE exchange_id = ?", (tracked["exchange_id"],),
-                        )
                 # Session checks first (they may resume an exchange), then read every active exchange's previous index and
                 # members in two queries, then write all exchanges with one batch per statement instead of six statements each.
-                active = [exchange_id for exchange_id in constituents
+                active = [exchange_id for exchange_id in sorted(constituents)
                           if not MarketSessionManager(self.db).trading_error(conn=conn, now=now, exchange_id=exchange_id)]
-                if active:
-                    previous_indexes = {
-                        str(row["exchange_id"]): row for row in conn.execute(
-                            "SELECT exchange_id, index_value FROM assets.market_exchanges").fetchall()
-                    }
-                    previous_by_exchange = {}
-                    for row in conn.execute(
-                        "SELECT exchange_id, company_code, previous_price, total_shares "
-                        "FROM assets.market_exchange_index_components"
-                    ).fetchall():
-                        previous_by_exchange.setdefault(str(row["exchange_id"]), {})[str(row["company_code"])] = (
-                            ExactDecimal(row["previous_price"]), int(row["total_shares"] or 0))
-                index_rows, component_rows, history_rows = [], [], []
+                previous_indexes = {
+                    str(row["exchange_id"]): row for row in conn.execute(
+                        "SELECT exchange_id, index_value FROM assets.market_exchanges").fetchall()
+                }
+                previous_by_exchange = {}
+                for row in conn.execute(
+                    "SELECT exchange_id, company_code, previous_price, total_shares "
+                    "FROM assets.market_exchange_index_components"
+                ).fetchall():
+                    previous_by_exchange.setdefault(str(row["exchange_id"]), {})[str(row["company_code"])] = (
+                        ExactDecimal(row["previous_price"]), int(row["total_shares"] or 0))
+                # Clear a venue that lost its last listing, but keep the prior
+                # reference prices of closed venues that still have listings.
+                for exchange_id in previous_by_exchange.keys() - constituents.keys():
+                    conn.execute("DELETE FROM assets.market_exchange_index_components WHERE exchange_id=?", (exchange_id,))
+                index_rows, component_rows, removed, history_rows = [], [], [], []
                 for exchange_id in active:
                     members = constituents[exchange_id]
                     previous_index = previous_indexes.get(exchange_id)
@@ -1508,7 +1596,13 @@ class MarketManager:
                         index_value = max(0.01, round(prior_index_value * (1 + index_return), 2))
 
                     index_rows.append((exchange_id, index_value, int(now)))
-                    component_rows.extend((exchange_id, code, price, shares) for code, (price, shares) in members.items())
+                    # A flat quote keeps its prior weight. Only changes to
+                    # membership, price or share count need a component write.
+                    removed.extend((exchange_id, code) for code in previous_members.keys() - members.keys())
+                    component_rows.extend(
+                        (exchange_id, code, price, shares) for code, (price, shares) in members.items()
+                        if previous_members.get(code) != (price, shares)
+                    )
                     history_rows.append((exchange_id, index_value, int(now)))
                 conn.executemany(
                     "INSERT INTO assets.market_exchanges "
@@ -1518,13 +1612,18 @@ class MarketManager:
                     "index_value = excluded.index_value, index_updated_epoch = excluded.index_updated_epoch",
                     index_rows,
                 )
-                conn.executemany(
-                    "DELETE FROM assets.market_exchange_index_components WHERE exchange_id = ?",
-                    [(exchange_id,) for exchange_id in active],
-                )
-                conn.executemany(
+                if removed:
+                    conn.executemany(
+                        "DELETE FROM assets.market_exchange_index_components WHERE exchange_id=? AND company_code=?",
+                        removed,
+                    )
+                _write_tick_rows(conn,
                     "INSERT INTO assets.market_exchange_index_components "
-                    "(exchange_id, company_code, previous_price, total_shares) VALUES (?, ?, ?, ?)",
+                    "(exchange_id, company_code, previous_price, total_shares) "
+                    "SELECT * FROM UNNEST(CAST(? AS TEXT ARRAY), CAST(? AS TEXT ARRAY), "
+                    "CAST(? AS DECIMAL ARRAY), CAST(? AS BIGINT ARRAY)) "
+                    "ON CONFLICT(exchange_id,company_code) DO UPDATE SET "
+                    "previous_price=excluded.previous_price,total_shares=excluded.total_shares",
                     component_rows,
                 )
                 conn.executemany(

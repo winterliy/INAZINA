@@ -25,6 +25,12 @@ type Props = {
 
 /** The order ticket: type, side, price, quantity and the review button. */
 export function OrderEntry({ lock, locked, selected, homeCurrency, orderType, onOrderType, side, onSide, price, onPrice, quantity, onQuantity, orderPrice, marketEnough, orderAmount, orderReady, busy, onReview }: Props) {
+  if (selected?.status === "suspended") {
+    return <section className="data-panel order-entry" role="status">
+      <div className="panel-title"><h2>거래중지</h2><span>{selected.code}</span></div>
+      <p className="risk-note">거래가 재개될 때까지 주문과 체결이 중단됩니다. 미체결 주문은 주문 내역에서 취소할 수 있습니다.</p>
+    </section>;
+  }
   return <section className={`data-panel order-entry${locked}`} {...lock("로그인하고 주문하기")}><div className="panel-title"><h2>주문 입력</h2><span>{ORDER_TYPES.find(([id]) => id === orderType)![1]}</span></div>
       <div className="order-types" role="group" aria-label="주문 유형">{ORDER_TYPES.map(([id, label]) => <button key={id} type="button" aria-pressed={orderType === id} className={orderType === id ? "active" : ""} onClick={() => onOrderType(id)}>{label}</button>)}</div>
       <div className="order-sides"><button className={side === "buy" ? "buy active" : "buy"} onClick={() => onSide("buy")}>매수</button><button className={side === "sell" ? "sell active" : "sell"} onClick={() => onSide("sell")}>매도</button></div>

@@ -90,7 +90,7 @@ class SystemDB(DBManager):
             anchor_price REAL NOT NULL CHECK(anchor_price >= 1 AND anchor_price <= 9007199254740991),
             updated_epoch INTEGER NOT NULL
         )""")
-        # Every time a stock below the price floor is lifted to it: the console shows these as a notice (managers/price_guard.py).
+        # The console lists automatic trading halts and optional price support.
         self.execute("""CREATE TABLE IF NOT EXISTS price_floor_events (
             event_id INTEGER PRIMARY KEY AUTOINCREMENT,
             asset_code TEXT NOT NULL,
@@ -105,6 +105,7 @@ class SystemDB(DBManager):
             current_factor REAL NOT NULL CHECK(ABS(current_factor) < 1.0e308)
         )""")
         for key, value in (
+            ("stock_movement_enabled", "1"),
             ("auto_target_enabled", "1"),
             ("auto_target_range_percent", "10"),
             ("auto_target_min_seconds", "60"),

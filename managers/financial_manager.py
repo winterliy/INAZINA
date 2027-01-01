@@ -4,6 +4,7 @@ from functions.amount_limits import MAX_NATIVE, MAX_MINOR
 from functions.money import base_currency_code
 import json
 import hashlib
+import logging
 import time
 import uuid
 from datetime import datetime, timedelta
@@ -313,6 +314,7 @@ class FinancialManager:
                         live_cash=cash_matches),closed=False,
             notes=['회계 기준 · 월간 비율(연율화하지 않음)',
                    '현재 월은 실제 현금·발행채무를 자동 대사합니다. 원본으로 확인되지 않는 차이는 손익 대신 기타 자본조정에 표시합니다.',
+                   '추정 분개는 현금이 없는 발생액입니다. 분개장에 추정·역분개가 표시되며 실제 자료가 들어오면 미결산 월의 추정만 정정됩니다.',
                    '도입 전 미확인 잔액은 자산이나 과거 이익으로 추정하지 않습니다.',
                    '총자본은 총자산과 동일하게 정의합니다. 평균 잔액이 없는 최초 월의 회전율·ROA·ROE는 미산출입니다.',
                    'EPS는 우선주 확정배당 차감 후 보통주 시간가중 유통주식수로 계산합니다. 국고 보유분 제외, 담보주식 포함. 완전한 기간 이력 없으면 미산출. FFO/AFFO는 부동산 모델 미지원',
@@ -660,10 +662,80 @@ class FinancialManager:
         return f'✅ {issuer} 분개 #{ident} 기록 완료'
 
     def estimate_current_month(self, actor, code, now=None):
-        """Post a conservative, non-cash current-month estimate without replacing recorded accounts."""
-        now = int(validate_epoch(time.time() if now is None else now))
+        """Fill or revise current-month estimates under the administrator's credentials."""
+        now = int(validate_epoch(now))
         period = month(now)
-        _, end = period_bounds(period)
+        with self.db.atomic() as conn:
+            self.require(conn, actor)
+            issuer = self.ensure(conn, code, now)
+            if conn.execute("SELECT 1 FROM financial_periods WHERE company_code=? AND period>=?", (issuer, period)).fetchone():
+                raise ValueError("결산된 기간에는 추정치를 채울 수 없습니다.")
+            profile = conn.execute("SELECT enabled FROM financial_operating_profiles WHERE company_code=?", (issuer,)).fetchone()
+            if profile and profile[0]:
+                raise ValueError("월간 영업 프로필이 활성화되어 있습니다. 해당 프로필을 먼저 중지해주세요.")
+            changed = self._refresh_estimate(conn, issuer, now)
+        result = "추정 분개 반영 완료" if changed else "변경할 추정 분개 없음"
+        return f"✅ {issuer} {period} {result} · 현금 잔액 변화 없음"
+
+    def refresh_estimates(self, now=None):
+        """Reconcile live sources and fill missing statement items for open company books."""
+        now = int(validate_epoch(now))
+        period = month(now)
+        with self.db.readonly() as conn:
+            setting = conn.execute("SELECT value FROM settings WHERE key='financial_auto_estimate_enabled'").fetchone()
+            if setting is not None and setting[0] == "0":
+                return 0
+            issuers = [row[0] for row in conn.execute(
+                "SELECT company_code FROM company WHERE status='active' AND share_class='common' ORDER BY company_code")]
+        from managers.company_account_manager import CompanyAccounts
+
+        changed = 0
+        for issuer in issuers:
+            try:
+                CompanyAccounts.refresh_statements(self.db, issuer, now=now)
+                with self.db.atomic() as conn:
+                    eligible = conn.execute(
+                        "SELECT 1 FROM company c WHERE c.company_code=? AND c.status='active' AND c.share_class='common' "
+                        "AND NOT EXISTS (SELECT 1 FROM financial_periods f WHERE f.company_code=c.company_code AND f.period>=?) "
+                        "AND NOT EXISTS (SELECT 1 FROM financial_operating_profiles p WHERE p.company_code=c.company_code AND p.enabled=1)",
+                        (issuer, period),
+                    ).fetchone()
+                    if eligible:
+                        changed += self._refresh_estimate(conn, issuer, now)
+            except (ValueError, OverflowError):
+                logging.getLogger(__name__).exception("Could not refresh financial statements for %s", issuer)
+        return changed
+
+    def _refresh_estimate(self, conn, issuer, now, *, clear=False):
+        period = month(now)
+        key = "estimate:auto:" + period
+        previous = conn.execute(
+            "SELECT e.entry_id FROM financial_entries e WHERE e.company_code=? AND e.period=? "
+            "AND (e.source_key=? OR e.source_key LIKE ?) AND e.status='posted' "
+            "AND NOT EXISTS (SELECT 1 FROM financial_entries r WHERE r.reversal_of=e.entry_id) "
+            "ORDER BY e.entry_id DESC LIMIT 1", (issuer, period, key, key + ':revision:%'),
+        ).fetchone()
+        previous_lines = dict(conn.execute(
+            "SELECT account,amount FROM financial_lines WHERE entry_id=?", (previous[0],)
+        )) if previous else {}
+        previous_lines = {account: int(amount) for account, amount in previous_lines.items()}
+        lines, description = ([], "") if clear else self._estimate_lines(conn, issuer, now, previous_lines)
+        if dict(lines) == previous_lines:
+            return False
+        if previous:
+            self.post(conn, issuer, f"estimate:reversal:{previous[0]}", "실제 원본 자료 반영 · 이전 추정 역분개",
+                      [(account, -amount) for account, amount in previous_lines.items()], now=now, reversal=previous[0])
+        if lines:
+            last = conn.execute(
+                "SELECT MAX(entry_id) FROM financial_entries WHERE company_code=? AND period=? "
+                "AND (source_key=? OR source_key LIKE ?)", (issuer, period, key, key + ':revision:%'),
+            ).fetchone()[0]
+            self.post(conn, issuer, f"{key}:revision:{last}" if last is not None else key,
+                      description, lines, now=now)
+        return True
+
+    def _estimate_lines(self, conn, issuer, now, previous_lines):
+        period = month(now)
         industry_profiles = {
             "manufacturing": (Decimal("1.5"), Decimal("0.62"), Decimal("0.23")),
             "technology": (Decimal("1.8"), Decimal("0.28"), Decimal("0.50")),
@@ -672,98 +744,166 @@ class FinancialManager:
             "retail": (Decimal("2.4"), Decimal("0.70"), Decimal("0.22")),
             "general": (Decimal("1.2"), Decimal("0.45"), Decimal("0.35")),
         }
-        with self.db.atomic() as conn:
-            self.require(conn, actor)
-            issuer = self.ensure(conn, code)
-            if conn.execute("SELECT 1 FROM financial_periods WHERE company_code=? AND period=?", (issuer, period)).fetchone():
-                raise ValueError("결산된 기간에는 추정치를 채울 수 없습니다.")
-            profile = conn.execute("SELECT enabled FROM financial_operating_profiles WHERE company_code=?", (issuer,)).fetchone()
-            if profile and profile[0]:
-                raise ValueError("월간 영업 프로필이 활성화되어 있습니다. 해당 프로필을 먼저 중지해주세요.")
-            key = "estimate:auto:" + period
-            existing = conn.execute("SELECT entry_id FROM financial_entries WHERE company_code=? AND source_key=?", (issuer, key)).fetchone()
-            if existing:
-                return f"이미 {period} 추정 분개 #{existing[0]}가 있습니다. 기존 분개를 정정한 뒤 다시 실행해주세요."
-            actual_accounts = {str(row[0]) for row in conn.execute(
-                "SELECT DISTINCT l.account FROM financial_entries e JOIN financial_lines l USING(entry_id) "
-                "WHERE e.company_code=? AND e.period=? AND e.status='posted' AND e.source_key NOT LIKE 'estimate:%'", (issuer, period))}
-            industry_row = conn.execute("SELECT industry FROM organizations WHERE organization_code=?", (issuer,)).fetchone()
-            industry = str(industry_row[0] if industry_row else "").lower()
-            if any(word in industry for word in ("통신", "telecom", "network")):
-                industry_key = "telecom"
-            elif any(word in industry for word in ("제조", "manufact", "semicon", "생산")):
-                industry_key = "manufacturing"
-            elif any(word in industry for word in ("금융", "은행", "finance", "payment")):
-                industry_key = "finance"
-            elif any(word in industry for word in ("유통", "retail", "commerce", "판매")):
-                industry_key = "retail"
-            elif any(word in industry for word in ("기술", "software", "소프트웨어", "플랫폼", "tech")):
-                industry_key = "technology"
-            else:
-                industry_key = "general"
-            turnover, default_cogs, default_sga = industry_profiles[industry_key]
+        actual_amounts = {str(row['account']): int(row['amount']) for row in conn.execute(
+            "SELECT l.account,SUM(l.amount) amount FROM financial_entries e JOIN financial_lines l USING(entry_id) "
+            "LEFT JOIN financial_entries original ON original.entry_id=e.reversal_of "
+            "WHERE e.company_code=? AND e.period=? AND e.status='posted' AND e.recorded_epoch<=? "
+            "AND COALESCE(original.source_key,e.source_key) NOT LIKE 'estimate:%' GROUP BY l.account",
+            (issuer, period, now),
+        )}
+        actual_accounts = {account for account, amount in actual_amounts.items() if amount}
+        industry_row = conn.execute("SELECT industry FROM organizations WHERE organization_code=?", (issuer,)).fetchone()
+        industry = str(industry_row[0] if industry_row else "").lower()
+        if any(word in industry for word in ("통신", "telecom", "network")):
+            industry_key = "telecom"
+        elif any(word in industry for word in ("제조", "manufact", "semicon", "생산")):
+            industry_key = "manufacturing"
+        elif any(word in industry for word in ("금융", "은행", "finance", "payment")):
+            industry_key = "finance"
+        elif any(word in industry for word in ("유통", "retail", "commerce", "판매")):
+            industry_key = "retail"
+        elif any(word in industry for word in ("기술", "software", "소프트웨어", "플랫폼", "tech")):
+            industry_key = "technology"
+        else:
+            industry_key = "general"
+        turnover, default_cogs, default_sga = industry_profiles[industry_key]
 
-            # Prefer the latest three completed months of actual posted sales.
-            revenue_history = conn.execute(
-                "SELECT e.period,-SUM(l.amount) AS amount FROM financial_entries e "
-                "JOIN financial_lines l USING(entry_id) WHERE e.company_code=? AND e.status='posted' "
-                "AND e.period<? AND e.period>=strftime('%Y-%m',date(?,'-3 months')) "
-                "AND l.account='revenue' AND e.source_key NOT LIKE 'estimate:%' AND e.source_key NOT LIKE 'operating:%' "
-                "GROUP BY e.period ORDER BY e.period DESC", (issuer, period, period + "-01")).fetchall()
-            balances = self.balances(conn, issuer, end)
-            latest_revenue = int(sum(int(row['amount'] or 0) for row in revenue_history) / len(revenue_history)) if revenue_history else 0
-            if latest_revenue > 0:
-                revenue = latest_revenue
-                revenue_basis = "최근 완료월 실제 매출 평균"
-            else:
-                capital = max(0, -sum(balances.get(account, 0) for account in ("common_capital", "preferred_capital")))
-                assets = max(0, sum(balances.get(account, 0) for account in (
-                    "cash", "restricted_cash", "receivables", "inventory", "short_investments", "investments", "ppe", "depreciation_accumulated", "intangibles", "amortization_accumulated")))
-                basis = max(capital, assets)
-                revenue = int((Decimal(basis) * turnover / 12).quantize(Decimal(1), rounding=ROUND_HALF_UP)) if basis else 0
-                revenue_basis = f"max(납입자본, 최근 자산) {basis} × 연회전율 {turnover} ÷ 12"
-            if revenue <= 0:
-                raise ValueError("실제 매출이나 자본·자산 자료가 없어 매출 추정치를 만들 수 없습니다.")
+        # Prefer the latest three completed months of actual posted sales.
+        revenue_history = conn.execute(
+            "SELECT e.period,-SUM(l.amount) AS amount FROM financial_entries e "
+            "JOIN financial_lines l USING(entry_id) LEFT JOIN financial_entries original ON original.entry_id=e.reversal_of WHERE e.company_code=? AND e.status='posted' "
+            "AND e.period<? AND e.period>=strftime('%Y-%m',date(?,'-3 months')) "
+            "AND l.account='revenue' AND COALESCE(original.source_key,e.source_key) NOT LIKE 'estimate:%' "
+            "GROUP BY e.period ORDER BY e.period DESC", (issuer, period, period + "-01")).fetchall()
+        balance_rows = conn.execute(
+            "SELECT l.account,SUM(l.amount) amount,"
+            "SUM(CASE WHEN COALESCE(original.source_key,e.source_key) NOT LIKE 'estimate:%' "
+            "THEN l.amount ELSE 0 END) observed "
+            "FROM financial_entries e JOIN financial_lines l USING(entry_id) "
+            "LEFT JOIN financial_entries original ON original.entry_id=e.reversal_of "
+            "WHERE e.company_code=? AND e.status='posted' AND e.recorded_epoch<=? GROUP BY l.account",
+            (issuer, now),
+        ).fetchall()
+        balances = {row["account"]: int(row["amount"]) for row in balance_rows}
+        observed = {row["account"]: int(row["observed"]) for row in balance_rows}
+        for account, amount in previous_lines.items():
+            balances[account] = balances.get(account, 0) - amount
+        latest_revenue = sum(int(row['amount'] or 0) for row in revenue_history) // len(revenue_history) if revenue_history else 0
+        if "revenue" in actual_accounts:
+            revenue = max(0, -actual_amounts["revenue"])
+            revenue_basis = "당월 실제 매출"
+        elif latest_revenue > 0:
+            revenue = latest_revenue
+            revenue_basis = "최근 완료월 실제 매출 평균"
+        else:
+            capital = max(0, -sum(observed.get(account, 0) for account in ("common_capital", "preferred_capital")))
+            assets = max(0, sum(observed.get(account, 0) for account in (
+                "cash", "restricted_cash", "receivables", "inventory", "short_investments", "investments", "ppe", "depreciation_accumulated", "intangibles", "amortization_accumulated")))
+            basis = max(capital, assets)
+            revenue = int((Decimal(basis) * turnover / 12).quantize(Decimal(1), rounding=ROUND_HALF_UP)) if basis else 0
+            revenue_basis = f"max(납입자본, 최근 자산) {basis} × 연회전율 {turnover} ÷ 12"
+        if revenue <= 0:
+            return [], ""
 
-            actual_amounts = {"revenue": 0, "cogs": 0, "sga": 0}
-            for row in conn.execute(
-                "SELECT l.account,SUM(CASE WHEN l.account='revenue' THEN -l.amount ELSE l.amount END) amount "
-                "FROM financial_entries e JOIN financial_lines l USING(entry_id) WHERE e.company_code=? "
-                "AND e.status='posted' AND e.period<? AND e.period>=strftime('%Y-%m',date(?,'-12 months')) "
-                "AND e.source_key NOT LIKE 'estimate:%' AND e.source_key NOT LIKE 'operating:%' "
-                "AND l.account IN ('revenue','cogs','sga') GROUP BY l.account", (issuer, period, period + "-01")):
-                actual_amounts[str(row['account'])] = int(row['amount'] or 0)
-            cogs_ratio = Decimal(actual_amounts["cogs"]) / actual_amounts["revenue"] if actual_amounts["revenue"] > 0 else default_cogs
-            sga_ratio = Decimal(actual_amounts["sga"]) / actual_amounts["revenue"] if actual_amounts["revenue"] > 0 else default_sga
-            if cogs_ratio < 0 or sga_ratio < 0 or cogs_ratio + sga_ratio >= 1:
-                raise ValueError("실제 비용 비율 또는 업종 기본 비용률 합계가 100% 이상이라 추정을 중단했습니다.")
-            cogs = int((Decimal(revenue) * cogs_ratio).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-            sga = int((Decimal(revenue) * sga_ratio).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-            ppe_net = max(0, balances.get("ppe", 0) + balances.get("depreciation_accumulated", 0))
-            depreciation = min(ppe_net, max(0, int((Decimal(max(0, balances.get("ppe", 0))) / 120).quantize(Decimal(1), rounding=ROUND_HALF_UP))))
-            pretax = revenue - cogs - sga - depreciation
-            tax = int((Decimal(max(0, pretax)) * Decimal("0.20")).quantize(Decimal(1), rounding=ROUND_HALF_UP))
-            lines = []
-            if not ({"revenue", "receivables"} & actual_accounts):
-                lines.extend((("receivables", revenue), ("revenue", -revenue)))
-            payable = 0
-            if "payables" not in actual_accounts:
-                if "cogs" not in actual_accounts and cogs:
-                    lines.append(("cogs", cogs)); payable -= cogs
-                if "sga" not in actual_accounts and sga:
-                    lines.append(("sga", sga)); payable -= sga
-                if payable:
-                    lines.append(("payables", payable))
-            if not ({"depreciation", "depreciation_accumulated"} & actual_accounts) and depreciation:
-                lines.extend((("depreciation", depreciation), ("depreciation_accumulated", -depreciation)))
-            if not ({"income_tax", "accrued_expenses"} & actual_accounts) and tax:
-                lines.extend((("income_tax", tax), ("accrued_expenses", -tax)))
-            description = (f"{period} 업종 기반 재무제표 추정 · {industry_key} · 매출 근거: {revenue_basis} · "
-                           f"원가율 {cogs_ratio} · 판관비율 {sga_ratio} · 양의 세전이익에 추정세율 20% 적용")
-            ident = self.post(conn, issuer, key, description, lines, "none", now)
-            if ident is None:
-                raise ValueError("추정할 빈 계정이 없습니다. 기존 월간 분개를 확인해주세요.")
-        return f"✅ {issuer} {period} 추정 분개 #{ident} 기록 완료 · 현금 잔액 변화 없음"
+        historical_amounts = {}
+        for row in conn.execute(
+            "SELECT l.account,SUM(CASE WHEN l.account='revenue' THEN -l.amount ELSE l.amount END) amount "
+            "FROM financial_entries e JOIN financial_lines l USING(entry_id) "
+            "LEFT JOIN financial_entries original ON original.entry_id=e.reversal_of WHERE e.company_code=? "
+            "AND e.status='posted' AND e.period<? AND e.period>=strftime('%Y-%m',date(?,'-12 months')) "
+            "AND COALESCE(original.source_key,e.source_key) NOT LIKE 'estimate:%' "
+            "AND l.account IN ('revenue','cogs','sga') GROUP BY l.account", (issuer, period, period + "-01")):
+            historical_amounts[str(row['account'])] = int(row['amount'] or 0)
+        historical_revenue = historical_amounts.get("revenue", 0)
+        cogs_ratio = default_cogs
+        sga_ratio = default_sga
+        if historical_revenue > 0:
+            if "cogs" in historical_amounts:
+                cogs_ratio = Decimal(historical_amounts["cogs"]) / historical_revenue
+            if "sga" in historical_amounts:
+                sga_ratio = Decimal(historical_amounts["sga"]) / historical_revenue
+        if cogs_ratio < 0 or sga_ratio < 0 or cogs_ratio + sga_ratio >= 1:
+            return [], ""
+        cogs = int((Decimal(revenue) * cogs_ratio).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        sga = int((Decimal(revenue) * sga_ratio).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        ppe_net = max(0, balances.get("ppe", 0) + balances.get("depreciation_accumulated", 0))
+        depreciation = min(ppe_net, max(0, int((Decimal(max(0, balances.get("ppe", 0))) / 120).quantize(Decimal(1), rounding=ROUND_HALF_UP))))
+        pretax = (revenue - actual_amounts.get("cogs", cogs) - actual_amounts.get("sga", sga)
+                  - actual_amounts.get("depreciation", depreciation))
+        tax = int((Decimal(max(0, pretax)) * Decimal("0.20")).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+        lines = []
+        if not ({"revenue", "receivables"} & actual_accounts):
+            lines.extend((("receivables", revenue), ("revenue", -revenue)))
+        payable = 0
+        if "payables" not in actual_accounts:
+            if "cogs" not in actual_accounts and cogs:
+                lines.append(("cogs", cogs)); payable -= cogs
+            if "sga" not in actual_accounts and sga:
+                lines.append(("sga", sga)); payable -= sga
+            if payable:
+                lines.append(("payables", payable))
+        if not ({"depreciation", "depreciation_accumulated"} & actual_accounts) and depreciation:
+            lines.extend((("depreciation", depreciation), ("depreciation_accumulated", -depreciation)))
+        if not ({"income_tax", "accrued_expenses"} & actual_accounts) and tax:
+            lines.extend((("income_tax", tax), ("accrued_expenses", -tax)))
+        description = (f"{period} 업종 기반 재무제표 추정 · {industry_key} · 매출 근거: {revenue_basis} · "
+                       f"원가율 {cogs_ratio} · 판관비율 {sga_ratio} · 양의 세전이익에 추정세율 20% 적용")
+        return lines, description
+
+    def stock_values(self, now=None):
+        """Return book-and-earnings estimates in each common stock's quote currency."""
+        now = int(validate_epoch(now))
+        from managers.currency_manager import CurrencyManager
+
+        with self.db.readonly() as conn:
+            setting = conn.execute("SELECT value FROM settings WHERE key='financial_stock_link_enabled'").fetchone()
+            if setting is not None and setting[0] == "0":
+                return {}
+            rows = conn.execute("""
+                SELECT c.company_code,c.total_shares,f.decimal_places,f.currency,
+                    COALESCE(c.quote_currency,base_currency_code()) quote_currency,
+                    SUM(CASE WHEN a.category IN ('current_asset','noncurrent_asset','current_liability','noncurrent_liability')
+                              OR l.account='preferred_capital' THEN l.amount ELSE 0 END) book,
+                    SUM(CASE WHEN (a.category IN ('current_asset','noncurrent_asset','current_liability','noncurrent_liability')
+                                   OR l.account='preferred_capital')
+                              AND COALESCE(original.source_key,e.source_key) NOT LIKE 'estimate:%'
+                             THEN l.amount ELSE 0 END) observed_book,
+                    SUM(CASE WHEN e.recorded_epoch>=? AND a.category IN ('revenue','expense')
+                             THEN -l.amount * CASE WHEN COALESCE(original.source_key,e.source_key) LIKE 'estimate:%'
+                                                   THEN 0.25 ELSE 1 END ELSE 0 END) profit
+                FROM company c JOIN financial_entities f USING(company_code)
+                JOIN financial_entries e USING(company_code)
+                JOIN financial_lines l ON l.entry_id=e.entry_id
+                JOIN financial_accounts a ON a.code=l.account
+                LEFT JOIN financial_entries original ON original.entry_id=e.reversal_of
+                WHERE c.status='active' AND c.share_class='common' AND c.total_shares>0
+                  AND e.status='posted' AND e.recorded_epoch<=?
+                GROUP BY c.company_code,c.total_shares,f.decimal_places,f.currency,c.quote_currency
+                """, (now - 90 * 86400, now)).fetchall()
+            rates = {}
+            for source, target in {(row["currency"], row["quote_currency"]) for row in rows}:
+                if source != target:
+                    try:
+                        rate = CurrencyManager.quote(conn, source, target)
+                        rates[source, target] = Decimal(rate.numerator) / Decimal(rate.denominator)
+                    except (ValueError, ZeroDivisionError):
+                        continue
+        values = {}
+        for row in rows:
+            observed_book = Decimal(row["observed_book"])
+            if observed_book <= 0:
+                continue
+            # Discount the estimated portion of book value and cap the
+            # earnings contribution to half of observed common equity.
+            book = observed_book + (Decimal(row["book"]) - observed_book) / 4
+            limit = observed_book / 2
+            earnings_value = min(limit, max(-limit, Decimal(row["profit"]) * 4 * 8))
+            equity = max(observed_book / 4, book + earnings_value)
+            source, target = row["currency"], row["quote_currency"]
+            rate = Decimal(1) if source == target else rates.get((source, target))
+            if rate is not None and rate > 0:
+                values[row["company_code"]] = float(equity * rate / (row["total_shares"] * 10 ** row["decimal_places"]))
+        return values
 
     @classmethod
     def merge(cls, conn, surviving, absorbed, now):
@@ -817,9 +957,15 @@ class FinancialManager:
             rate=Decimal(str(config.get('tax_percent',0)))
             if not rate.is_finite() or not 0<=rate<=100:raise ValueError('세율은 0~100입니다.')
             normalized['tax_percent']=str(rate)
+            now = int(time.time())
+            period = month(now)
+            if config.get('enabled') and not conn.execute(
+                'SELECT 1 FROM financial_periods WHERE company_code=? AND period>=?', (issuer, period)
+            ).fetchone():
+                self._refresh_estimate(conn, issuer, now, clear=True)
             conn.execute('''INSERT INTO financial_operating_profiles VALUES (?,?,?,?) ON CONFLICT(company_code)
                 DO UPDATE SET config_json=excluded.config_json,start_period=excluded.start_period,enabled=excluded.enabled''',
-                (issuer,json.dumps(normalized),month(),int(config.get('enabled',False))))
+                (issuer,json.dumps(normalized),period,int(config.get('enabled',False))))
         return f'✅ {issuer} 월간 영업 {"활성" if config.get("enabled") else "중지"}. 이번 달부터 적용하고 다음 달에 외상매출·비용을 자동 인식합니다. 현금 수금·지급은 회계분개에서 처리합니다.'
 
     def process_due(self,now=None):
