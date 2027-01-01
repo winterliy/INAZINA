@@ -220,21 +220,36 @@ function ForceChange({ done }: { done: () => void }) {
 
 export function App() {
   const [me, setMe] = useState<Me | "none" | undefined>();
-  const [error, setError] = useState("");
-  const load = () =>
+  const [error, setError] = useState<{ message: string; network?: boolean }>();
+  const load = (afterLogin = false) =>
     get<Me>("/me")
       .then(setMe)
       .catch((e) => {
-        if (e instanceof ApiError && e.status === 401) setMe("none");
-        else setError(errorText(e));
+        if (e instanceof ApiError && e.status === 401) {
+          if (afterLogin) setError({ message: "로그인 쿠키를 저장할 수 없습니다. 이 사이트의 쿠키 설정을 확인해 주세요." });
+          else setMe("none");
+        } else setError({ message: errorText(e), network: e instanceof TypeError });
       });
   useEffect(() => {
     void load();
   }, []);
   if (error)
     return (
-      <main>
-        <Err text={error} />
+      <main className="auth-shell">
+        <aside className="auth-visual" aria-hidden="true"><AuthScene /></aside>
+        <section className="auth-panel" aria-labelledby="connection-title">
+          <WorkspaceLogo onHome={() => location.reload()} />
+          <div className="auth-body">
+            <h1 id="connection-title">Workspace에 연결할 수 없습니다</h1>
+            <div className="auth-form">
+              <p role="alert">{error.message}</p>
+              {error.network && (
+                <p>이 기기에서 Tailscale을 사용한다면 브라우저의 사이트 설정에서 로컬 네트워크 접근을 허용해 주세요. 문제가 계속되면 서버가 켜져 있는지 확인해 주세요.</p>
+              )}
+              <button type="button" className="auth-primary" onClick={() => location.reload()}>다시 연결</button>
+            </div>
+          </div>
+        </section>
       </main>
     );
   if (!me)
@@ -243,7 +258,7 @@ export function App() {
         <p className="muted">불러오는 중…</p>
       </main>
     );
-  if (me === "none") return <Login done={() => void load()} />;
+  if (me === "none") return <Login done={() => void load(true)} />;
   if (me.member.mustChange) return <ForceChange done={() => void load()} />;
   return (
     <Workspace
