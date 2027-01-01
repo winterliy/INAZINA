@@ -46,6 +46,12 @@ function listen(port, host, app) {
     if (!req.url.startsWith("/") || req.url.startsWith("//")) return end(400);
     const path = req.url.split("?")[0];
     const headers = headersFor(req, host);
+    const workspace = path.startsWith("/api/work/");
+    if (
+      workspace &&
+      (app !== "console" || process.env.WORK_PAGES_ORIGIN !== pages)
+    )
+      return end(404);
     if (app) {
       if (path === "/") {
         res.writeHead(302, { location: root });
@@ -65,7 +71,9 @@ function listen(port, host, app) {
         if (req.method === "OPTIONS") {
           res.setHeader(
             "access-control-allow-headers",
-            "Content-Type, X-Inazina-Ticket",
+            workspace
+              ? "Content-Type, X-Work-Request"
+              : "Content-Type, X-Inazina-Ticket",
           );
           res.setHeader(
             "access-control-allow-methods",
@@ -86,23 +94,41 @@ function listen(port, host, app) {
           res.setHeader("set-cookie", partition(item.line));
           return end(204);
         }
+        if (workspace) {
+          res.setHeader("access-control-expose-headers", "Content-Disposition");
+          if (req.headers["x-work-request"] === "1")
+            headers["x-work-request"] = "1";
+        }
+        // Never forward a console session to Workspace, or a Workspace session to the game.
+        const browserCookie = workspace ? "__Host-inazina_workspace" : cookie;
         const value = headers.cookie
           ?.split("; ")
-          .find((x) => x.startsWith(cookie + "="));
-        headers.cookie = value ? session + value.slice(cookie.length) : "";
+          .find((x) => x.startsWith(browserCookie + "="));
+        headers.cookie = value
+          ? (workspace ? "work_session" : session) +
+            value.slice(browserCookie.length)
+          : "";
       } else if (req.method !== "GET") return end(405);
     } else if (!path.startsWith("/oidc/") && path !== "/oidc") return end(404);
     const upstream = request(
       {
         host: "127.0.0.1",
-        port: 4312,
+        port: workspace ? 4317 : 4312,
         path: req.url,
         method: req.method,
         headers,
       },
       (upstreamRes) => {
         const out = { ...upstreamRes.headers };
-        if (app && out["set-cookie"]) {
+        if (workspace && out["set-cookie"]) {
+          out["set-cookie"] = out["set-cookie"]
+            .filter((line) => line.startsWith("work_session="))
+            .map((line) =>
+              line
+                .replace(/^work_session=/, "__Host-inazina_workspace=")
+                .replace("SameSite=Strict", "SameSite=None; Partitioned"),
+            );
+        } else if (app && out["set-cookie"]) {
           const cookies = out["set-cookie"];
           const line = cookies.find((x) => x.startsWith(session + "="));
           if (path === callback && line) {
@@ -135,6 +161,7 @@ function listen(port, host, app) {
       },
     );
     upstream.on("error", () => (res.headersSent ? res.destroy() : end(502)));
+    res.once("close", () => upstream.destroy());
     req.pipe(upstream);
   });
   server.on("upgrade", (req, socket, head) => {

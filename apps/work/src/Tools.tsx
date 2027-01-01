@@ -1,7 +1,7 @@
 import { WikiBody, WikiEditor } from "./Wiki.tsx";
 import { useGrades } from "./Grades.tsx";
 import { useState, useEffect, useRef, type ReactNode } from "react";
-import { get, post, errorText } from "./api.ts";
+import { downloadFile, get, post, errorText } from "./api.ts";
 import { useLoad, Attempt, Err, Field, Empty, DeleteButton, when } from "./ui.tsx";
 import type { Me } from "./pages1.tsx";
 export const tools = [
@@ -98,12 +98,14 @@ export function Upload({ set }: { set: (v: number) => void }) {
     </label>
   );
 }
-export const Download = ({ file }: { file: number }) =>
-  file ? (
-    <a href={`/api/work/drive/${file}/download`} download>
-      첨부파일 다운로드
-    </a>
-  ) : null;
+export function Download({ file }: { file: number }) {
+  const [failed, setFailed] = useState(false);
+  if (!file) return null;
+  return <button type="button" className="ghost" onClick={() => {
+    setFailed(false);
+    void downloadFile(file).catch(() => setFailed(true));
+  }}>{failed ? "다운로드 실패 · 다시 시도" : "첨부파일 다운로드"}</button>;
+}
 function Entry({ item: i, admin, uid, reload }: { item: any; admin: boolean; uid: number; reload: () => void }) {
   const d = i.data,
     k = i.kind,

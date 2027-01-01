@@ -3,7 +3,7 @@ import { lazy, Suspense } from "react";
 import { target, Pick } from "./Tools.tsx";
 const Editor = lazy(() => import("./Editor.tsx"));
 import { useState } from "react";
-import { get, post } from "./api.ts";
+import { downloadFile, get, post } from "./api.ts";
 import { Attempt, DeleteButton, Empty, Err, Field, useLoad, when } from "./ui.tsx";
 import { MemberPick, type Me } from "./pages1.tsx";
 
@@ -34,17 +34,7 @@ export function Drive({ me }: { me: Me }) {
     reader.readAsDataURL(file);
   };
   const download = async (id: number, name: string) => {
-    const r = await fetch(`/api/work/drive/${id}/download`, { credentials: "same-origin" });
-    if (!r.ok) {
-      setError("내려받지 못했습니다.");
-      return;
-    }
-    const url = URL.createObjectURL(await r.blob());
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(url);
+    await downloadFile(id, name).catch(() => setError("내려받지 못했습니다."));
   };
   return (
     <>

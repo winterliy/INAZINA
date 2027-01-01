@@ -1,3 +1,16 @@
+export const workApi = (import.meta.env.VITE_WORK_API_ORIGIN ?? "") + "/api/work";
+
+export async function downloadFile(id: number, filename?: string) {
+  const response = await fetch(`${workApi}/drive/${id}/download`, { credentials: "include" });
+  if (!response.ok) throw new Error("download_failed");
+  const encoded = response.headers.get("content-disposition")?.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
+  const link = document.createElement("a");
+  link.download = filename || (encoded ? decodeURIComponent(encoded) : "attachment");
+  link.href = URL.createObjectURL(await response.blob());
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -8,9 +21,9 @@ export class ApiError extends Error {
 }
 
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api/work${path}`, {
+  const response = await fetch(`${workApi}${path}`, {
     method,
-    credentials: "same-origin",
+    credentials: "include",
     headers: { "content-type": "application/json", "x-work-request": "1" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });

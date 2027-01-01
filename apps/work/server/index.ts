@@ -67,7 +67,7 @@ createServer(async (request, response) => {
       // The browser app sends this header and its own origin; a form on another site can do neither.
       if (request.headers["x-work-request"] !== "1") throw new HttpError(403, "csrf");
       const from = request.headers.origin;
-      if (from && from !== origin && !from.startsWith("http://127.0.0.1")) throw new HttpError(403, "origin");
+      if (from && from !== origin && from !== process.env.WORK_PAGES_ORIGIN && !/^http:\/\/127\.0\.0\.1(:\d+)?$/.test(from)) throw new HttpError(403, "origin");
     }
     const reply = (result: any) => {
       const { __cookie, ...rest } = result ?? { ok: true };

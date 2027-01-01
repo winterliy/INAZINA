@@ -1,12 +1,12 @@
 # INAZINA Workspace
 
-[워크스페이스](https://workspace.inazina.localhost)는 내부 메일, 메신저, 일정, 드라이브, 문서, 결재, 게시판, 프로젝트, 근태, 연락처와 조직 관리를 제공한다. 게임 계정과 별도의 계정을 사용한다.
+[워크스페이스](https://winterliy.github.io/INAZINA/workspace/)는 내부 메일, 메신저, 일정, 드라이브, 문서, 결재, 게시판, 프로젝트, 근태, 연락처와 조직 관리를 제공한다. 게임 계정과 별도의 계정을 사용한다.
 
 1. .env에 WORK_DB_PASSWORD, WORK_DB_ROOT_PASSWORD와 INAZINA_WORK=on을 설정한다. 새 설치에서만 tools/work_mysql.sh init을 실행한다.
-2. ./start_all.command로 실행한다. Caddy를 사용하려면 INAZINA_OIDC_ISSUER 또는 INAZINA_FRONTEND=static 설정이 필요하다.
+2. Pages 운영 시 Tailscale 연결 후 `./Start-Pages.command`를 실행한다. Workspace 화면은 Pages에서 제공하고, 로그인과 데이터 요청은 기존 HTTPS 게이트웨이의 `/api/work/`를 통해 Mac의 4317로 연결한다. 내부 개발 환경은 `./start_all.command`로 실행한다. 두 실행 파일은 동시에 실행하지 않는다.
 3. 관리자가 없으면 MySQL 실행 중에 `tools/work_admin.sh create-admin <아이디>`로 생성한다.
 
-MySQL 8.4 데이터는 database/work-mysql에, 첨부 파일은 database/work-files에 저장한다. 로컬 이름 해석이 안 되면 hosts에 127.0.0.1 workspace.inazina.localhost를 추가한다.
+MySQL 8.4 데이터는 database/work-mysql에, 첨부 파일은 database/work-files에 저장한다. 게임용 Supabase 백업에는 포함되지 않는다. 개발 환경에서 로컬 이름 해석이 안 되면 hosts에 127.0.0.1 workspace.inazina.localhost를 추가한다.
 
 ## Workspace 사용 안내
 

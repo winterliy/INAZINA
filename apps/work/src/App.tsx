@@ -4,7 +4,7 @@ import "../../shared/auth.css";
 import { Search, Tools, tools } from "./Tools.tsx";
 import { Logo } from "../../shared/Logo.tsx";
 import { useEffect, useState } from "react";
-import { ApiError, errorText, get, post } from "./api.ts";
+import { workApi, ApiError, errorText, get, post } from "./api.ts";
 import { Attempt, Err, Field, useLoad } from "./ui.tsx";
 import { Calendar, Chat, Contacts, Home, Mail, type Me } from "./pages1.tsx";
 import { Approvals, Boards, Docs, Drive } from "./pages2.tsx";
@@ -302,7 +302,7 @@ function Workspace({ me: first, onLogout }: { me: Me; onLogout: () => void }) {
   const me = { data: first };
   const home = useLoad<any>(() => get("/home"), [page]);
   useEffect(() => {
-    const stream = new EventSource("/api/work/updates");
+    const stream = new EventSource(workApi + "/updates", { withCredentials: true });
     const refresh = () => {
       home.reload();
       window.dispatchEvent(new Event("workspace-update"));

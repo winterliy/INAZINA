@@ -1,4 +1,4 @@
-# Publish the official site and both static application bundles.
+# Publish the official site and the static application bundles.
 name: Pages
 
 on:
@@ -9,6 +9,7 @@ on:
       - "apps/hts/**"
       - "apps/dashboard/**"
       - "apps/shared/**"
+      - "apps/work/**"
       - "package-lock.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
@@ -33,7 +34,7 @@ jobs:
           cache: npm
       - id: pages
         uses: actions/configure-pages@v5
-      - run: npm ci --workspace=@inazina/site --workspace=@inazina/hts --workspace=@inazina/dashboard --include-workspace-root
+      - run: npm ci --workspace=@inazina/site --workspace=@inazina/hts --workspace=@inazina/dashboard --workspace=@inazina/work --include-workspace-root
       - run: npm run build --workspace @inazina/site
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
@@ -44,6 +45,8 @@ jobs:
         run: |
           VITE_INAZINA_API_ORIGIN="https://$FUNNEL:8443" npm exec -w @inazina/hts -- vite build --base /INAZINA/naru/
           VITE_INAZINA_API_ORIGIN="https://$FUNNEL:10000" npm exec -w @inazina/dashboard -- vite build --base /INAZINA/console/
+          VITE_WORK_API_ORIGIN="https://$FUNNEL:10000" npm exec -w @inazina/work -- vite build --base /INAZINA/workspace/
+          cp -R apps/work/dist apps/site/dist/workspace
           cp -R apps/hts/dist apps/site/dist/naru
           cp -R apps/dashboard/dist apps/site/dist/console
       - uses: actions/upload-pages-artifact@v3
