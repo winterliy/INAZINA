@@ -260,7 +260,7 @@ export default function App() {
     <main className="guest-gate"><LoginRedirect go={requireLogin} /><a className="soft" href="/">시장 홈으로</a></main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
-  if (routePath() === "/shop" || routePath() === "/shop/") return <div className="hts-shell stage">{topbar("services")}<ShopPage /></div>;
+  if (routePath() === "/shop" || routePath() === "/shop/") return <div className="hts-shell stage">{topbar("services")}<ShopPage /><footer className="hts-footer">© INAZINA. All rights reserved.</footer></div>;
   const payoutRoute = routePath().match(/^\/payouts\/(\d+)\/?$/);
   if (payoutRoute) return <div className="hts-shell stage payout-shell">
     <Backdrop />
