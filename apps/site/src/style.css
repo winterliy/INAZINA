@@ -78,20 +78,6 @@ h3 { font-size: 18px; line-height: 1.1; letter-spacing: -.02em; color: var(--ink
 .nav-pill a { font: 700 14px/1.4 var(--sans); letter-spacing: -.025em; text-decoration: none; }
 .nav-pill a:hover { color: var(--accent); }
 
-/* Hero: huge serif line over a sage stage with the team card. */
-.hero { display: grid; gap: clamp(60px, 12vw, 160px); padding-top: clamp(40px, 8vw, 110px); }
-.hero-stage { position: relative; display: grid; place-items: end center; min-height: 362px; padding: 0 20px; border-radius: var(--radius); background: var(--sage); }
-/* Team card on the hero stage. */
-.team-card { width: min(560px, 100%); margin: -120px 0 0; padding: 30px 30px 26px; border-radius: 22px 22px 0 0; background: var(--paper); box-shadow: 0 0 0 1px var(--faint), 0 -10px 40px rgba(72, 92, 16, .08); }
-.team-card-kicker { margin: 0 0 10px; color: var(--accent); font: 500 13px/1.4 var(--mono); letter-spacing: .04em; }
-.team-card-lead { margin: 0 0 22px; font: 400 clamp(22px, 2.6vw, 28px)/1.25 var(--serif); letter-spacing: -.02em; }
-.team-card ul { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
-.team-card li { display: grid; gap: 4px; padding: 12px 14px; border-radius: 12px; background: var(--accent-soft); }
-.team-card b { font: 600 15px/1.2 var(--sans); }
-.team-card span { color: var(--accent); font-size: 12px; }
-@media (max-width: 560px) { .team-card ul { grid-template-columns: 1fr; } }
-
-/* Strip (template "Trusted by" logo cloud). */
 .strip { display: grid; gap: 30px; padding: 50px 0; }
 .strip .label { color: var(--muted); font: 400 15px/1.4 var(--sans); letter-spacing: -.005em; }
 .chips { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 40px; margin: 0; padding: 0; list-style: none; }
@@ -229,8 +215,6 @@ dialog[open] { animation: rise .45s var(--ease); }
   .nav-bar { padding-top: 20px; }
   .brand { font-size: 24px; }
   .btn.linkout { padding: 12px 16px; font-size: 13px; }
-  .hero-stage { min-height: 300px; padding: 0 10px; }
-  .team-card { margin-top: -80px; padding: 22px 18px 18px; }
   .chips { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .icons { grid-template-columns: 1fr; padding-bottom: 50px; }
   .features, .update, .quote-section, .how, .cta { padding-block: 60px; }
@@ -328,3 +312,79 @@ dialog[open] { animation: rise .45s var(--ease); }
 .announce-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; margin: 14px auto 0; padding: 10px 18px; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 14px; width: fit-content; max-width: 100%; }
 .announce-bar p { margin: 0; }
 .announce-bar a { color: var(--accent); font-weight: 700; }
+
+/* INAZINA landing page */
+.home {
+  --ink: #101327;
+  --accent: #394ece;
+  --accent-soft: #e4eaff;
+  --muted: #515873;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.home :is(h1,h2,h3) { font-family: var(--sans); font-weight: 700; letter-spacing: -.045em; line-height: 1.22; }
+.home h2 { font-size: clamp(30px, 4vw, 48px); }
+.home .nav-pill { background: white; box-shadow: none; }
+.home .btn.linkout { background: var(--ink); color: white; }
+.home .btn:hover { background: #263bbf; color: white; }
+.home .hero {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr;
+  align-items: center;
+  padding: clamp(42px, 5vw, 74px) 5% clamp(42px, 5vw, 74px) 7%;
+  background: linear-gradient(115deg,#eeedff, #e1edff 58%,#d7faf8);
+  border-radius: var(--radius);
+}
+.hero img { width: 100%; }
+.home :is(.eyebrow,.mono-label) { font: 500 13px/1.5 var(--mono); text-transform: uppercase; color: var(--accent); letter-spacing: .12em; }
+.home h1 { margin-top: 22px; font-size: clamp(52px, 7.7vw, 99px); line-height: .94; letter-spacing: -.073em; }
+.hero h1 span { color: #596fff; }
+.hero .intro { margin: 26px 0 32px; font-size: clamp(16px, 1.6vw, 21px); line-height: 1.6; letter-spacing: -.035em; font-weight: 500; }
+.actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.actions .btn:not(.primary):not(:hover) { background: white; }
+.home .strip { border-bottom: 1px solid #e3e7f3; padding: 38px 0; }
+.home .chips { gap: 0; }
+.home .chips li { padding: 8px; text-align: center; gap: 7px; }
+.chips li + li { border-left: 1px solid #e3e7f3; }
+.home .chips b { font-weight: 700; color: var(--ink); font-size: clamp(19px,2vw,25px); }
+.home .chips span { font-size: 14px; }
+.home .icons svg { stroke: var(--accent); width: 30px; height: 30px; }
+.home :is(.lead,.icons p,.steps p) { line-height: 1.7; }
+.home .icons { padding-top: 0; }
+.home :is(.wide-image,.wide-figure img) { aspect-ratio: 1200/350; height: auto; }
+.home :is(.feature-image,.quote-section) img { min-height: 0; object-fit: contain; background: #edf2ff; }
+.home .quote-section blockquote p { font: 700 clamp(22px,2.3vw,32px)/1.55 var(--sans); letter-spacing: -.04em; }
+.home .step-no { color: var(--accent); margin-bottom: 8px; font-size: 48px; }
+@media (max-width: 960px) {
+  .home :is(.feature-image,.quote-section) img { max-height: 440px; }
+  .home .chips { row-gap: 20px; }
+  .chips li:nth-child(3) { border: none; }
+}
+@media (max-width: 760px) {
+  .home .hero { grid-template-columns: 1fr; padding: 32px 5% 14px; text-align: center; }
+  .home h1 { font-size: clamp(48px,15vw,76px); margin-top: 16px; }
+  .hero .intro { margin: 18px 0 22px; }
+  .actions { justify-content: center; gap: 7px; }
+  .actions .btn { padding: 12px 13px; font-size: 13px; }
+  .hero img { width: min(78%, 252px); margin: 12px auto 0; }
+  .home :is(.wide-image,.wide-figure img) { aspect-ratio: 2; }
+  .home .strip { padding: 22px 0; }
+}
+.home .announce-bar { margin-bottom: 16px; background: #f3f5ff; text-align: center; text-wrap: balance; }
+@media (max-width: 960px) {
+  .home .nav-bar { flex-wrap: wrap; gap: 8px; padding-block: 12px 6px; }
+  .home .nav-pill {
+    position: static;
+    transform: none;
+    display: flex;
+    order: 1;
+    width: 100%;
+    justify-content: space-between;
+    gap: 0;
+    padding: 0;
+  }
+  .home .nav-pill a { padding: 9px 3px; font-size: 13px; }
+  .home .brand img { width: min(32vw,140px); height: auto; }
+  .home .announce-bar { border-radius: 15px; gap: 4px; font-size: 13px; }
+  .home main section[id] { scroll-margin-top: 24px; }
+}

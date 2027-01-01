@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 460">
+  <defs>
+    <linearGradient id="ink" x2=".9" y2="1">
+      <stop stop-color="#414866"/><stop offset=".55" stop-color="#15172a"/><stop offset="1" stop-color="#08091c"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="1" y2=".2">
+      <stop stop-color="#3641bc"/><stop offset=".72" stop-color="#8099ff"/><stop offset="1" stop-color="#373eaa"/>
+    </linearGradient>
+  </defs>
+  <circle cx="250" cy="230" r="201" fill="none" stroke="#94a8df" stroke-width="2" stroke-dasharray="2 10"/>
+  <g transform="rotate(-13 250 230)">
+    <ellipse cx="250" cy="230" rx="247" ry="78" fill="none" stroke="white" stroke-width="3"/>
+    <rect x="112" y="109" width="280" height="280" rx="65" fill="#344994" opacity=".12"/>
+    <rect x="110" y="94" width="280" height="280" rx="65" fill="url(#edge)"/>
+    <rect x="110" y="80" width="280" height="280" rx="65" fill="url(#ink)"/>
+    <path fill="white" d="M232 193h36v122h-36z"/>
+    <circle cx="250" cy="151" r="22" fill="#758aff"/>
+  </g>
+  <path fill="#6377ff" d="M404 309q6 46 49 51-43 6-49 52-7-46-50-52 43-5 50-51"/>
+  <g transform="translate(32 69) rotate(-10)">
+    <path d="M0 20Q0 0 20 0h61q20 0 20 20v33q0 20-20 20H50L21 94V73Q0 73 0 53Z" fill="#5368ef"/>
+    <path d="M27 36h48" stroke="white" stroke-width="10" stroke-dasharray="0 23" stroke-linecap="round"/>
+  </g>
+  <circle cx="438" cy="119" r="16" fill="#27bdb1"/>
+  <circle cx="78" cy="350" r="10" fill="#607aff"/>
+</svg>
