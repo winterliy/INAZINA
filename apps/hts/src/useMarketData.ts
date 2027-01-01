@@ -1,10 +1,11 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { MutableRefObject } from "react";
 import { api } from "../../shared/api";
 import type { Money } from "../../shared/money";
 import { DEFAULT_INDICATORS, INDICATOR_CATALOG, type Candle, type IndicatorCatalog, type IndicatorChoice, type IndicatorData, type Point } from "./PriceChart";
 import { INDICATOR_KEY, type Book } from "./appShared";
 import { usePolling } from "./usePolling";
+import { watchQuotes, withQuotes, type Feed } from "./quoteStream";
 import type { Instrument } from "./types";
 
 type Options = {
@@ -24,6 +25,23 @@ export function useMarketData({ reportPollError, lastPollError }: Options) {
   const [candleInterval, setCandleInterval] = useState(600);
   const [book, setBook] = useState<Book>({ bids: [], asks: [] });
   const [quote, setQuote] = useState<{ code: string; price: Money; at: number } | null>(null);
+  const [streaming, setStreaming] = useState(false);
+  const live = useRef<Feed | null>(null);
+  const currentCode = useRef(selectedCode);
+  currentCode.current = selectedCode;
+  useEffect(() => watchQuotes((feed) => {
+    const old = live.current;
+    live.current = feed;
+    setStreaming(Boolean(feed));
+    if (!feed) return;
+    lastPollError.current.delete("quote");
+    if (old?.prices !== feed.prices) setInstruments((rows) => withQuotes(rows, feed));
+    const code = currentCode.current;
+    const fresh = feed.prices.get(code);
+    const at = Date.now();
+    setQuote(fresh ? { code, price: fresh[0], at } : null);
+    setPricedAt(at);
+  }), [lastPollError]);
   // Same 상단·하단 지표 as Discord /그래프; the choice is a per-viewer convenience kept in this browser.
   const [indicators, setIndicators] = useState<IndicatorChoice>(() => {
     try { const saved = JSON.parse(localStorage.getItem(INDICATOR_KEY) ?? "null"); if (Array.isArray(saved?.upper) && Array.isArray(saved?.lower)) return saved; } catch { /* default */ }
@@ -46,10 +64,11 @@ export function useMarketData({ reportPollError, lastPollError }: Options) {
     try {
       const market = await api<{ instruments: Instrument[] }>("/api/market/instruments");
       lastPollError.current.delete("instruments");
-      setInstruments(market.instruments);
+      const rows = live.current ? withQuotes(market.instruments, live.current) : market.instruments;
+      setInstruments(rows);
       setPricedAt(Date.now());
       const linked = new URLSearchParams(location.search).get("code");
-      setSelectedCode((current) => current || market.instruments.find((item) => item.code === linked)?.code || market.instruments[0]?.code || "");
+      setSelectedCode((current) => current || rows.find((item) => item.code === linked)?.code || rows[0]?.code || "");
     } catch (cause) { reportPollError("instruments", cause, "종목 목록을 불러오지 못했습니다."); }
   }, [reportPollError, lastPollError]);
   usePolling(loadInstruments, 5000, true);
@@ -83,18 +102,25 @@ export function useMarketData({ reportPollError, lastPollError }: Options) {
 
   // Runs now and every 5s while the tab is visible; a new instrument, range or indicator choice restarts it.
   usePolling(() => refreshMarket(selectedCode, range, interval), 5000, Boolean(selectedCode), [selectedCode, range, interval, indicatorQuery, refreshMarket]);
-  // The selected instrument's latest price, straight from the server every second (a one-row read, unlike the
-  // instrument list). This is the price a "현재가" order is made at, and the server checks it again on arrival.
+  // Keep the HTTP path for recovery and for a server-side order price rejection.
   const pollQuote = useCallback(async () => {
     const code = selectedCode;
     if (!code) return;
+    const before = live.current;
     try {
-      const fresh = await api<{ price: Money }>(`/api/market/quote/${encodeURIComponent(code)}`);
+      const fresh = await api<{ price: Money; status?: string }>(`/api/market/quote/${encodeURIComponent(code)}`);
+      if (currentCode.current !== code || before !== live.current) return;
       lastPollError.current.delete("quote");
       setQuote({ code, price: fresh.price, at: Date.now() });
+      const status = fresh.status;
+      if (status) setInstruments((rows) => {
+        const item = rows.find((row) => row.code === code);
+        if (!item || item.status === status) return rows;
+        return rows.map((row) => row === item ? { ...row, status, price: fresh.price } : row);
+      });
     } catch (cause) { reportPollError("quote", cause, "현재가를 불러오지 못했습니다."); }
   }, [selectedCode, reportPollError, lastPollError]);
-  usePolling(pollQuote, 1000, Boolean(selectedCode), [selectedCode]);
+  usePolling(pollQuote, 1000, Boolean(selectedCode) && !streaming, [selectedCode]);
 
   /** Re-reads the chart and book for the instrument and range on screen. */
   const reloadMarket = () => refreshMarket(selectedCode, range, interval);

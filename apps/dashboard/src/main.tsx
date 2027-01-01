@@ -23,6 +23,9 @@ import "./rebrand.css";
 import { fitTiles } from "./fitTiles";
 
 fitTiles();
+import { finishLogin } from "../../shared/deployment";
+
+await finishLogin();
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
     <RootErrorBoundary><App /><DialogHost /></RootErrorBoundary>

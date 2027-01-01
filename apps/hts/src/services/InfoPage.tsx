@@ -1,3 +1,4 @@
+import { apiUrl } from "../../../shared/deployment";
 import { HELP_URL } from "../../../shared/links";
 import { useState } from "react";
 import type { FormEvent } from "react";
@@ -21,7 +22,7 @@ function FeedbackCard() {
     setSending(true);
     setStatus(null);
     try {
-      const response = await fetch("/api/site/feedback", { method: "POST", headers: { "content-type": "application/json" },
+      const response = await fetch(apiUrl("/api/site/feedback"), { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...Object.fromEntries(new FormData(form)), kind }) });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.error ?? "send_failed");

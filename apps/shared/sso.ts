@@ -1,7 +1,8 @@
+import { apiUrl, loginReturn } from "./deployment";
 // Single sign-on in the apps: what to do on arrival (go to the identity provider, open the register or reset view, show
 // an error), where to come back to, and where to go after signing out. The server side is apps/api/src/oidc/rp.ts.
 
-export const SSO_LOGIN_PATH = "/api/auth/oidc/login";
+export const SSO_LOGIN_PATH = apiUrl("/api/auth/oidc/login");
 
 type Where = { pathname: string; search: string };
 export type AccountMode = "register" | "reset-password" | "find-id";
@@ -27,7 +28,7 @@ export function loginErrorMessage(code: string | null): string | undefined {
 }
 
 // `mode`: which account screen the identity provider opens first (the login screen when omitted).
-export const ssoLoginUrl = (returnTo: string, mode?: AccountMode): string => `${SSO_LOGIN_PATH}?returnTo=${encodeURIComponent(returnTo)}${mode ? `&mode=${mode}` : ""}`;
+export const ssoLoginUrl = (returnTo: string, mode?: AccountMode): string => `${SSO_LOGIN_PATH}?returnTo=${encodeURIComponent(loginReturn(returnTo))}${mode ? `&mode=${mode}` : ""}`;
 
 export function currentReturnTo(where: Where): string {
   const query = new URLSearchParams(where.search);

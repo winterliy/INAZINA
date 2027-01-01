@@ -1,3 +1,4 @@
+import { routePath } from "../../shared/deployment";
 import { useEffect, useState } from "react";
 import type { Dispatch, FormEvent, SetStateAction } from "react";
 import { api, type ApiUser } from "../../shared/api";
@@ -24,7 +25,7 @@ export function useAccountSettings({ user, pathname, setNotice, taxResidencyValu
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [taxResidencyOpen, setTaxResidencyOpen] = useState(false);
   const [ownershipGraph, setOwnershipGraph] = useState<OwnershipGraphData>();
-  const [ownershipLoading, setOwnershipLoading] = useState(() => OWNERSHIP_PATHS.includes(location.pathname));
+  const [ownershipLoading, setOwnershipLoading] = useState(() => OWNERSHIP_PATHS.includes(routePath()));
 
   useEffect(() => {
     if (!user) return;

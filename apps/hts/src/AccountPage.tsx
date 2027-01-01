@@ -1,3 +1,4 @@
+import { routeUrl } from "../../shared/deployment";
 import { netWorthInHome } from "./exactTotal";
 import { SERVICES } from "./services/ServiceKit";
 import { AccountWithdrawal } from "./AccountWithdrawal";
@@ -58,7 +59,7 @@ export function AccountPage({ me, portfolio, credit, homeCurrency, homeDigits, i
     </section>}
     <section className="account-section">
       <header><h2>보유 기업 지배구조</h2><p>보유 주식의 의결권과 지배하는 자회사 관계를 넓은 화면에서 확인합니다.</p></header>
-      <a className="account-save ownership-open" href="/ownership" target="_blank" rel="noreferrer">조직도 새 창에서 보기 ↗</a>
+      <a className="account-save ownership-open" href={routeUrl("/ownership")} target="_blank" rel="noreferrer">조직도 새 창에서 보기 ↗</a>
     </section>
     <section className="account-section">
       <header><h2>바로가기</h2></header>

@@ -1,3 +1,4 @@
+import { apiUrl } from "../../shared/deployment";
 import { exactMoney, formatMoney, type Money } from "../../shared/money";
 import { alertDialog, confirmDialog, promptDialog } from "../../shared/dialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -411,7 +412,7 @@ export function BoardPanel({ user, initialAsset = "", onLogin, onLogout }: { use
               <small>뉴스를 지우거나 숨기면 이후 영향이 멈춥니다(이미 움직인 가격은 그대로).</small></p>}
             <div className={post.locked ? "board-post-body board-locked" : "board-post-body"}>{post.locked ? <>🔒 {post.body}</> : post.body}</div>
             {post.attachments.length > 0 && <ul className="board-attachments" aria-label="첨부">{post.attachments.map((item) => <li key={item.attachment_id}>{item.kind === "file"
-              ? <a href={`/api/board/files/${item.attachment_id}`} download>📎 {item.name} <small>{bytes(item.size)}</small></a>
+              ? <a href={apiUrl(`/api/board/files/${item.attachment_id}`)} download>📎 {item.name} <small>{bytes(item.size)}</small></a>
               : safeUrl(item.url) ? <a href={safeUrl(item.url)!} target="_blank" rel="noopener noreferrer nofollow">🔗 {item.name}</a> : <span>🔗 {item.name}</span>}</li>)}</ul>}
             {post.poll && (() => {
               const poll = post.poll;

@@ -1,3 +1,4 @@
+import { routePath, apiUrl } from "../../shared/deployment";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, clearToken, onUnauthorized, signedOut, type ApiUser } from "../../shared/api";
 import { moneyDivide, type Money } from "../../shared/money";
@@ -96,7 +97,7 @@ export default function App() {
     try { localStorage.setItem(WATCH_KEY, JSON.stringify(next)); } catch { /* not remembered */ }
     return next;
   });
-  const pathname = location.pathname;
+  const pathname = routePath();
   const guest = !user;
   const me: ApiUser = user ?? GUEST_USER;
 
@@ -146,7 +147,7 @@ export default function App() {
   useEffect(() => {
     authAlive.current = true;
     let live = true;
-    void fetch("/api/health")
+    void fetch(apiUrl("/api/health"))
       .then((response) => { if (!response.ok) throw new Error(`HTTP ${response.status}`); return response.json(); })
       .then((result) => { if (live) setHealth(result.python === "connected" ? "연결됨" : "Python 연결 끊김"); })
       .catch(() => { if (live) setHealth("연결 끊김"); });
@@ -184,7 +185,7 @@ export default function App() {
 
   function chooseInstrument(code: string) {
     searchState.setSearchOpen(false);
-    if (location.pathname !== "/") navigate(`/?code=${encodeURIComponent(code)}`);
+    if (routePath() !== "/") navigate(`/?code=${encodeURIComponent(code)}`);
     const instrument = instruments.find((item) => item.code === code);
     if (!instrument) { setNotice(`${code}은(는) 지금 거래 중인 종목이 아닙니다.`); return; }
     setSelectedCode(instrument.code);
@@ -234,7 +235,7 @@ export default function App() {
     setUser(null);
     const leave = logoutRedirect(result); // ends the single sign-on session too
     if (leave) { window.location.assign(leave); return; }
-    if (location.pathname !== "/") navigate("/");
+    if (routePath() !== "/") navigate("/");
   };
   if (user?.consentRequired?.length) return <div className="stage"><Backdrop />{toast}<ConsentGate held={user.consentRequired} onLogout={() => void logout()} /></div>;
   const topbar = (here: "home" | "account" | "services") => <><header className="hts-topbar">
@@ -250,42 +251,42 @@ export default function App() {
     {me.delegatedBy && <p className="delegation-bar" role="status">관리자 {me.delegatedByName ?? me.delegatedBy}님이 <b>{ROLE_LABEL[me.role]} {me.nickname}</b>(으)로 로그인 중 · 모든 거래는 이 계정 명의로 처리됩니다.</p>}
   </header>{toast}{!guest && (me.role === "user" || me.role === "admin") && !me.delegatedBy && <AnnouncementModal />}</>;
   if (legacyTarget) return null;
-  const service = servicePath(location.pathname);
-  if (guest && !guestCanView(location.pathname)) return <div className="hts-shell stage">
+  const service = servicePath(routePath());
+  if (guest && !guestCanView(routePath())) return <div className="hts-shell stage">
     <Backdrop />
     {topbar("home")}
     <main className="guest-gate"><LoginRedirect go={requireLogin} /><a className="soft" href="/">시장 홈으로</a></main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
-  const payoutRoute = location.pathname.match(/^\/payouts\/(\d+)\/?$/);
+  const payoutRoute = routePath().match(/^\/payouts\/(\d+)\/?$/);
   if (payoutRoute) return <div className="hts-shell stage payout-shell">
     <Backdrop />
     {topbar("account")}
     <main><PayoutPage payoutId={Number(payoutRoute[1])} /></main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
-  if (location.pathname === "/heatmap" || location.pathname === "/heatmap/") return <div className="hts-shell stage heatmap-page-shell">
+  if (routePath() === "/heatmap" || routePath() === "/heatmap/") return <div className="hts-shell stage heatmap-page-shell">
     <Backdrop />
     {topbar("home")}
     <main><HeatmapPage instruments={instruments} exchangeId={heatmapExchange} onExchangeChange={setHeatmapExchangeOverride} onSelect={chooseInstrument} /></main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
-  if (location.pathname === "/announcements" || location.pathname === "/announcements/") return <div className="hts-shell stage account-page-shell">
+  if (routePath() === "/announcements" || routePath() === "/announcements/") return <div className="hts-shell stage account-page-shell">
     <Backdrop />
     {topbar("account")}
     <main><AnnouncementsPage /></main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
-  if (location.pathname === "/credit" || location.pathname === "/credit/") return <div className="hts-shell stage portfolio-page-shell">
+  if (routePath() === "/credit" || routePath() === "/credit/") return <div className="hts-shell stage portfolio-page-shell">
     <Backdrop />
     {topbar("account")}
     <main>{credit ? <CreditPage credit={credit} /> : <p className="page-loading" role="status">신용점수를 불러오는 중…</p>}</main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
-  if (location.pathname === "/portfolio" || location.pathname === "/portfolio/") return <div className="hts-shell stage portfolio-page-shell">
+  if (routePath() === "/portfolio" || routePath() === "/portfolio/") return <div className="hts-shell stage portfolio-page-shell">
     <Backdrop />
     {topbar("home")}
-    <main><PortfolioPage holdings={holdings} instruments={instruments} homeCurrency={homeCurrency} cash={portfolio?.cash ?? me.cash} totalAssets={portfolio?.grand_total ?? portfolio?.net_worth ?? 0} onRefreshRates={() => void refreshRates()} ratesBusy={account.ratesBusy} onSelect={(code) => { window.location.href = `/?code=${encodeURIComponent(code)}`; }} /></main>
+    <main><PortfolioPage holdings={holdings} instruments={instruments} homeCurrency={homeCurrency} cash={portfolio?.cash ?? me.cash} totalAssets={portfolio?.grand_total ?? portfolio?.net_worth ?? 0} onRefreshRates={() => void refreshRates()} ratesBusy={account.ratesBusy} onSelect={(code) => { navigate(`/?code=${encodeURIComponent(code)}`); }} /></main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
   if (service) return <div className="hts-shell stage service-shell">
@@ -297,7 +298,7 @@ export default function App() {
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
 
-  if (location.pathname === "/ownership" || location.pathname === "/ownership/") return <div className="hts-shell stage ownership-window-shell">
+  if (routePath() === "/ownership" || routePath() === "/ownership/") return <div className="hts-shell stage ownership-window-shell">
     <Backdrop />
     <main className="ownership-window">
       <header><div><p className="eyebrow">NARU · 나루</p><h1>보유 기업 지배구조</h1><p className="sub">보유 주식의 의결권과 지배하는 자회사 관계입니다.</p></div><a className="soft" href="/account">계정 페이지로</a></header>
@@ -305,7 +306,7 @@ export default function App() {
     </main>
     <footer className="hts-footer">© INAZINA. All rights reserved.</footer>
   </div>;
-  if (location.pathname === "/account" || location.pathname === "/account/") return <div className="hts-shell stage account-page-shell">
+  if (routePath() === "/account" || routePath() === "/account/") return <div className="hts-shell stage account-page-shell">
     <Backdrop />
     {topbar("account")}
     <AccountPage me={me} portfolio={portfolio} credit={credit} homeCurrency={homeCurrency} homeDigits={homeDigits} inHome={inHome} ratesBusy={account.ratesBusy} onRefreshRates={() => void refreshRates()} onLogout={() => void logout()} settings={settings} />

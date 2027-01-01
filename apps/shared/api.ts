@@ -1,3 +1,4 @@
+import { apiUrl, sibling } from "./deployment";
 import type { Money } from "./money";
 const TOKEN_KEY = "inazina.web.token";
 const UNAUTHORIZED_EVENT = "inazina:unauthorized";
@@ -22,7 +23,7 @@ export type ApiUser = {
 };
 
 /** The HTS and the dashboard run on neighbouring ports of the same host. */
-export const appUrl = (app: "hts" | "dashboard", path = "/") => `${location.protocol}//${location.hostname}:${app === "hts" ? 4311 : 4310}${path}`;
+export const appUrl = (app: "hts" | "dashboard", path = "/") => sibling(app, path);
 
 /** True when the server said the session is gone (not when it was merely unreachable or slow). */
 export const signedOut = (cause: unknown) => [401, 403].includes((cause as { status?: number })?.status ?? 0);
@@ -81,7 +82,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   // JSON text by default; a File/Blob body (board uploads) keeps its own type.
   if (typeof init.body === "string") headers.set("Content-Type", "application/json");
 
-  const response = await fetch(path, { ...init, headers, cache: "no-store", credentials: "include" });
+  const response = await fetch(apiUrl(path), { ...init, headers, cache: "no-store", credentials: "include" });
   const raw = await response.text();
   let body: { error?: string; message?: string } = {};
   let isJson = true;

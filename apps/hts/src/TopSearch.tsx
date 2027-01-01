@@ -1,3 +1,4 @@
+import { routeUrl } from "../../shared/deployment";
 import { SearchIndicators } from "./SearchIndicators";
 import { tabListKeys } from "./tabKeys";
 import { RECOMMEND_SORTS, SEARCH_TABS, WarningBadge, instrumentType, money } from "./appShared";
@@ -25,7 +26,7 @@ export function TopSearch({ state, selectedCode, homeCurrency, onChoose, onExcha
         event.preventDefault();
         if (!searchOpen) { setSearchOpen(true); return; }
         if (visibleResults.length) setActiveIndex((index) => (Math.min(index, visibleResults.length - 1) + (event.key === "ArrowDown" ? 1 : -1) + visibleResults.length) % visibleResults.length);
-      } else if (event.key === "Enter" && searchOpen && menus.length && (menus[0].exact || !activeResult)) { event.preventDefault(); window.location.assign(menus[0].href); }
+      } else if (event.key === "Enter" && searchOpen && menus.length && (menus[0].exact || !activeResult)) { event.preventDefault(); window.location.assign(routeUrl(menus[0].href)); }
       else if (event.key === "Enter" && searchOpen && activeResult) { event.preventDefault(); onChoose(activeResult.code); }
     }} />
     {search && <button type="button" className="top-search-clear" aria-label="검색어 지우기" onClick={() => { setSearch(""); inputRef.current?.focus(); }}>×</button>}

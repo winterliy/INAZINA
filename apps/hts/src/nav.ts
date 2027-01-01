@@ -1,7 +1,9 @@
+import { routeUrl } from "../../shared/deployment";
 /** In-app navigation without reloading: the HTS keeps its session, market data and wallet. */
 export const NAVIGATE = "inazina:navigate";
 
 export function navigate(path: string, replace = false) {
+  path = routeUrl(path);
   if (replace) history.replaceState(null, "", path); else history.pushState(null, "", path);
   window.dispatchEvent(new Event(NAVIGATE));
   window.scrollTo({ top: 0 });

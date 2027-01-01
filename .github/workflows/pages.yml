@@ -1,5 +1,4 @@
-# Publishes the official site (apps/site) to GitHub Pages: a static, display-only site (home + one page per document), everything bundled
-# (fonts included), with robots.txt/sitemap.xml so it can be found by search engines (see apps/site/vite.config.ts).
+# Publish the official site and both static application bundles.
 name: Pages
 
 on:
@@ -7,6 +6,10 @@ on:
     branches: [master]
     paths:
       - "apps/site/**"
+      - "apps/hts/**"
+      - "apps/dashboard/**"
+      - "apps/shared/**"
+      - "package-lock.json"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -30,11 +33,19 @@ jobs:
           cache: npm
       - id: pages
         uses: actions/configure-pages@v5
-      - run: npm ci --workspace=@inazina/site --include-workspace-root
+      - run: npm ci --workspace=@inazina/site --workspace=@inazina/hts --workspace=@inazina/dashboard --include-workspace-root
       - run: npm run build --workspace @inazina/site
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
           VITE_SITE_URL: ${{ steps.pages.outputs.base_url }}/
+      - name: Build Pages apps
+        env:
+          FUNNEL: node.tail0357c7.ts.net
+        run: |
+          VITE_INAZINA_API_ORIGIN="https://$FUNNEL:8443" npm exec -w @inazina/hts -- vite build --base /INAZINA/naru/
+          VITE_INAZINA_API_ORIGIN="https://$FUNNEL:10000" npm exec -w @inazina/dashboard -- vite build --base /INAZINA/console/
+          cp -R apps/hts/dist apps/site/dist/naru
+          cp -R apps/dashboard/dist apps/site/dist/console
       - uses: actions/upload-pages-artifact@v3
         with:
           path: apps/site/dist
